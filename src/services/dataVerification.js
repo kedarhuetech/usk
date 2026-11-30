@@ -1,6 +1,7 @@
-// Checks saved local records without writing or contacting the backend.
+// Checks saved records without writing; the repository selects database or explicit local mode.
 import { calculateInvoiceTotals } from "../utils/saleInvoice.js";
 import { dataVerificationRepository } from "./dataVerificationRepository.js";
+import { isDatabaseMode } from "./dataStorageConfig.js";
 
 const unavailableChecks = [
   "Stock quantities cannot be reconciled because USV does not expose a complete stock movement history.",
@@ -22,7 +23,7 @@ function recordPath(resource) {
 }
 
 // Checks relationships and invoice math without writing any records.
-export function verifyBusinessData(data) {
+export function verifyBusinessData(data, source = "database") {
   const items = data.items || [];
   const parties = data.parties || [];
   const sales = data.salesInvoices || [];
@@ -173,11 +174,19 @@ export function verifyBusinessData(data) {
     }
   }
 
+  const status = issues.some((issue) => issue.severity === "error")
+    ? "FAIL"
+    : issues.some((issue) => issue.severity === "warning")
+      ? "WARNING"
+      : incompleteChecks.length > 0
+        ? "NOT CHECKED"
+        : "PASS";
   return {
+    status,
     recordsChecked: items.length + parties.length + sales.length + purchases.length,
     issues,
     completedChecks: [
-      `Loaded ${items.length} items, ${parties.length} parties, ${sales.length} sales, and ${purchases.length} purchases from this browser's local storage.`,
+      `Loaded ${items.length} items, ${parties.length} parties, ${sales.length} sales, and ${purchases.length} purchases from ${source === "database" ? "the authenticated database API" : "local browser storage"}.`,
       "Recalculated saved transaction totals and checked explicit item and party ID references.",
     ],
     incompleteChecks: [...new Set(incompleteChecks)],
@@ -188,16 +197,20 @@ export function verifyBusinessData(data) {
 // Reads each dataset through the storage adapter; failures leave verification incomplete.
 export async function runDataVerification(repository = dataVerificationRepository) {
   try {
+    if (typeof repository.getSnapshot === "function") {
+      return verifyBusinessData(await repository.getSnapshot(), isDatabaseMode() ? "database" : "local");
+    }
     const [items, parties, salesInvoices, purchaseBills] = await Promise.all([
       repository.getItems(), repository.getParties(), repository.getSales(), repository.getPurchases(),
     ]);
-    return verifyBusinessData({ items, parties, salesInvoices, purchaseBills });
+    return verifyBusinessData({ items, parties, salesInvoices, purchaseBills }, isDatabaseMode() ? "database" : "local");
   } catch (error) {
     return {
       recordsChecked: 0,
+      status: "BLOCKED",
       issues: [],
       completedChecks: [],
-      incompleteChecks: [`Could not read all records from this browser's local storage: ${error.message || "storage request failed"}`],
+      incompleteChecks: [`Could not read all records from ${isDatabaseMode() ? "the authenticated database API" : "local browser storage"}: ${error.message || "request failed"}`],
       checkedAt: new Date().toISOString(),
       failed: true,
     };

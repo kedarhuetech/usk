@@ -226,7 +226,7 @@ function Sidebar() {
             className="flex h-8.5 w-full items-center gap-2 rounded-lg bg-[#1A1E27] border border-[#2B313F] px-2.5 text-left text-xs text-slate-300 hover:border-[#FF5A1F]/50 hover:text-white transition cursor-pointer shadow-xs"
           >
             <SearchIcon className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-            <span className="min-w-0 flex-1 truncate">{sidebarSearch.label}</span>
+            <span className="min-w-0 flex-1 truncate text-[10px]">{sidebarSearch.label}</span>
             <span className="text-[10px] text-slate-400 bg-white/10 px-1.5 py-0.5 rounded font-mono">
               Ctrl+K
             </span>
@@ -234,7 +234,7 @@ function Sidebar() {
         </div>
 
         {/* Scrollable Navigation Items */}
-        <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 py-2.5">
+        <nav className="min-h-0 flex-1 flex flex-col justify-between gap-1 overflow-y-auto px-2 py-2.5">
           {filteredNavigation.map((item) => (
             <SidebarItem key={item.id} item={item} />
           ))}
@@ -282,7 +282,7 @@ function Sidebar() {
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Open Anything"
+            aria-label="Explore Features"
             className="w-full max-w-xl overflow-hidden rounded-xl bg-white dark:bg-[#161922] border border-slate-200 dark:border-[#2B313F] shadow-2xl"
           >
             <div className="flex items-center gap-3 border-b border-slate-200 dark:border-[#252B37] px-4 py-3 bg-slate-50 dark:bg-[#12151B]">

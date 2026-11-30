@@ -21,8 +21,8 @@ import {
   FiX,
 } from "react-icons/fi";
 import { useNavigate } from "react-router-dom";
-import Button from "../../components/Common/Button";
-import Card from "../../components/Common/Card";
+import Button from "../src/components/Common/Button";
+import Card from "../src/components/Common/Card";
 import {
   businessCategoryTargets,
   discoverySections,
@@ -30,10 +30,10 @@ import {
   quickCreateActions,
   recentDesigns,
   resolveDiscoveryTemplates,
-} from "../../constants/marketingStudioData";
-import { getLocalMarketingEvents, loadMarketingEvents } from "../../services/marketingStudio/eventCalendarService";
-import { convertImageToLayers, createImageToLayersDesign, validateImageToLayersFile } from "../../services/marketingStudio/imageToLayersService";
-import { deleteSessionDesign, getRecentImageToLayersDesigns, getSessionDesigns, saveSessionDesign } from "../../services/marketingStudio/sessionDesignService";
+} from "../src/constants/marketingStudioData";
+import { getLocalMarketingEvents, loadMarketingEvents } from "../src/services/marketingStudio/eventCalendarService";
+import { convertImageToLayers, createImageToLayersDesign, validateImageToLayersFile } from "../src/services/marketingStudio/imageToLayersService";
+import { deleteSessionDesign, getRecentImageToLayersDesigns, getSessionDesigns, saveSessionDesign } from "../src/services/marketingStudio/sessionDesignService";
 
 const toneStyles = {
   rose: "bg-rose-50 text-rose-700 ring-rose-100",

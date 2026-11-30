@@ -1,10 +1,6 @@
 // Saves Tally masters through Udyog's MySQL-first businessRecords adapters and records batch audit history.
-import {
-  saveBusinessItem,
-  saveBusinessParty,
-  loadBusinessItems,
-  loadBusinessParties,
-} from "./businessRecords.js";
+import { saveBusinessItem, saveBusinessParty } from "./businessRecords.js";
+import { itemsDb, partiesDb } from "./databaseRepository.js";
 import { isDatabaseMode } from "./dataStorageConfig.js";
 import { getInventoryItems } from "./itemsStorage.js";
 import { getParties } from "./partiesStorage.js";
@@ -18,46 +14,35 @@ export function getTallyImportStorageMode() {
 
 // Verifies MySQL backend availability for Tally imports.
 export async function activateDatabaseTallyImportStorage() {
-  await Promise.all([loadBusinessItems(), loadBusinessParties()]);
+  await Promise.all([itemsDb.listAll({ throwOnError: true }), partiesDb.listAll({ throwOnError: true })]);
   return "database";
 }
 
 // Lists current records from the active repository.
 export async function getImportedRecords() {
   if (isDatabaseMode()) {
-    try {
-      const [items, parties] = await Promise.all([loadBusinessItems(), loadBusinessParties()]);
-      return { items: Array.isArray(items) ? items : [], parties: Array.isArray(parties) ? parties : [] };
-    } catch {
-      // Fall back to local cache when backend is unreachable.
-    }
+    const [items, parties] = await Promise.all([
+      itemsDb.listAll({ throwOnError: true }),
+      partiesDb.listAll({ throwOnError: true }),
+    ]);
+    return { items, parties };
   }
   return { items: getInventoryItems(), parties: getParties() };
 }
 
-// Checks duplicates against authoritative MySQL records (or local cache if offline).
-export async function checkDuplicates(records, { allowFallback = true } = {}) {
+// Checks duplicates against MySQL in database mode and local data only in explicit local mode.
+export async function checkDuplicates(records) {
   let existingItems;
   let existingParties;
-  let mode = getTallyImportStorageMode();
-  let fallbackReason = "";
+  const mode = getTallyImportStorageMode();
 
   if (isDatabaseMode()) {
-    try {
-      const [liveItems, liveParties] = await Promise.all([
-        loadBusinessItems(),
-        loadBusinessParties(),
-      ]);
-      existingItems = Array.isArray(liveItems) ? liveItems : [];
-      existingParties = Array.isArray(liveParties) ? liveParties : [];
-      mode = "database";
-    } catch (err) {
-      if (!allowFallback) throw err;
-      existingItems = getInventoryItems();
-      existingParties = getParties();
-      mode = "local";
-      fallbackReason = err?.message || "Backend unavailable";
-    }
+    const [liveItems, liveParties] = await Promise.all([
+        itemsDb.listAll({ throwOnError: true }),
+        partiesDb.listAll({ throwOnError: true }),
+    ]);
+    existingItems = liveItems;
+    existingParties = liveParties;
   } else {
     existingItems = getInventoryItems();
     existingParties = getParties();
@@ -66,13 +51,13 @@ export async function checkDuplicates(records, { allowFallback = true } = {}) {
   return {
     records: markStoredDuplicates(records, existingParties, existingItems),
     mode,
-    fallbackReason,
+    fallbackReason: "",
   };
 }
 
 // Prepares rows for review without saving any records.
 export async function previewImport(records) {
-  return checkDuplicates(records, { allowFallback: true });
+  return checkDuplicates(records);
 }
 
 // Saves ready (and optionally user-approved duplicate) rows to MySQL and logs an import batch.
@@ -86,7 +71,7 @@ export async function importRecords(records, options = {}) {
     onProgress,
   } = options;
 
-  const checked = await checkDuplicates(records, { allowFallback: !isDatabaseMode() });
+  const checked = await checkDuplicates(records);
   const summary = {
     imported: 0,
     updated: 0,
@@ -148,8 +133,8 @@ export async function importRecords(records, options = {}) {
         status: summary.failed > 0 ? "partial" : "completed",
         summaryNotes: summary.failures.slice(0, 10).join(" | "),
       });
-    } catch {
-      // Batch audit logging is non-blocking if the backend is offline.
+    } catch (error) {
+      summary.auditError = `Business records were saved, but the Tally import history could not be recorded: ${error.message || "database request failed"}`;
     }
   }
 
@@ -158,22 +143,17 @@ export async function importRecords(records, options = {}) {
 
 export async function getTallyImportBatches(limit = 15) {
   if (!isDatabaseMode()) return [];
-  try {
-    const res = await tallyApi.listBatches(limit);
-    return Array.isArray(res?.data) ? res.data : [];
-  } catch {
-    return [];
-  }
+  const res = await tallyApi.listBatches(limit);
+  const batches = Array.isArray(res) ? res : res?.data;
+  if (!Array.isArray(batches)) throw new Error("Tally import history API returned an invalid response.");
+  return batches;
 }
 
 export async function checkTallyFileHash(hash) {
   if (!isDatabaseMode() || !hash) return { alreadyImported: false, match: null };
-  try {
-    const res = await tallyApi.checkHash(hash);
-    return { alreadyImported: Boolean(res?.alreadyImported), match: res?.match || null };
-  } catch {
-    return { alreadyImported: false, match: null };
-  }
+  const res = await tallyApi.checkHash(hash);
+  if (typeof res?.alreadyImported !== "boolean") throw new Error("Tally duplicate-check API returned an invalid response.");
+  return { alreadyImported: res.alreadyImported, match: res.match || null };
 }
 
 export const tallyImportStorageKeys = {};

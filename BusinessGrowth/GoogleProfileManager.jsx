@@ -22,15 +22,15 @@ import {
   FiClock,
   FiStar as FiSparkles,
 } from "react-icons/fi";
-import Button from "../../components/Common/Button";
-import Card from "../../components/Common/Card";
+import Button from "../src/components/Common/Button";
+import Card from "../src/components/Common/Card";
 import {
   googleProfileDateRanges,
   googleProfileMock,
   googleProfileNav,
-} from "../../constants/googleProfileData";
-import { API_BASE_URL } from "../../services/apiClient";
-import { googleProfileService } from "../../services/googleProfileService";
+} from "../src/constants/googleProfileData";
+import { API_BASE_URL } from "../src/services/apiClient";
+import { googleProfileService } from "../src/services/googleProfileService";
 
 const toneClasses = {
   blue: "bg-blue-50 text-blue-600",

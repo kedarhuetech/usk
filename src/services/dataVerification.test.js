@@ -93,8 +93,9 @@ test("reads all four datasets through the repository without writing records", a
   assert.equal(result.recordsChecked, 0);
 });
 
-test("default verification reads browser-local services and no longer requires an API", async () => {
-  const result = await runDataVerification();
-  assert.equal(result.failed, undefined);
-  assert.ok(result.completedChecks[0].includes("this browser's local storage"));
+test("verification labels the source used for its checks", () => {
+  const dbResult = verifyBusinessData({ items: [], parties: [], salesInvoices: [], purchaseBills: [] }, "database");
+  const localResult = verifyBusinessData({ items: [], parties: [], salesInvoices: [], purchaseBills: [] }, "local");
+  assert.ok(dbResult.completedChecks[0].includes("authenticated database API"));
+  assert.ok(localResult.completedChecks[0].includes("local browser storage"));
 });

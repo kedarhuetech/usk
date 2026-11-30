@@ -6,6 +6,7 @@ import { BACKUP_TABLES } from "./backupRouter.js";
 function createMockDb() {
   const accounts = new Map();
   const transactions = new Map();
+  const cashEntries = new Map();
   let failNextQuery = null;
 
   const mockConnection = {
@@ -149,6 +150,12 @@ function createMockDb() {
       return [{ affectedRows: 1 }];
     }
 
+    if (normSql.startsWith("INSERT INTO cash_in_hand")) {
+      const [id, business_id, entry_date, entry_type, amount, party_name, reference_no, description] = params;
+      cashEntries.set(id, { id, business_id, entry_date, entry_type, amount, party_name, reference_no, description });
+      return [{ affectedRows: 1 }];
+    }
+
     // 9. UPDATE bank_accounts SET current_balance = opening_balance + SUM(...)
     if (normSql.startsWith("UPDATE bank_accounts") && normSql.includes("current_balance = opening_balance +")) {
       const [bId1, accId1, bId2, accId2] = params;
@@ -196,7 +203,7 @@ function createMockDb() {
     }
   };
 
-  return { accounts, transactions, mockPool };
+  return { accounts, transactions, cashEntries, mockPool };
 }
 
 // In-memory request dispatcher that executes the Express router directly without opening network sockets
@@ -285,7 +292,7 @@ function dispatch(router, { method = "GET", url = "/", headers = {}, body = null
 }
 
 test("Bank Accounts Backend Relational Persistence Suite", async (t) => {
-  const { accounts, transactions, mockPool } = createMockDb();
+  const { accounts, transactions, cashEntries, mockPool } = createMockDb();
 
   // Monkey-patch pool for the router import
   const mysqlModule = await import("../db/mysql.js");
@@ -455,6 +462,19 @@ test("Bank Accounts Backend Relational Persistence Suite", async (t) => {
     assert.equal(accounts.get("acc-101").current_balance, 2000.00);
   });
 
+  await t.test("6a. Cash-to-bank transfer records the matching cash decrease atomically", async () => {
+    const res = await request({ method: "POST", url: "/transactions", body: {
+      id: "tx-contra-1", accountId: "acc-101", type: "money-in", amount: 100,
+      date: "2026-11-07", description: "Cash deposit", isCashTransfer: true,
+    } });
+    const json = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(json.success, true);
+    const contra = cashEntries.get("contra-tx-contra-1");
+    assert.equal(contra.entry_type, "out");
+    assert.equal(contra.amount, 100);
+  });
+
   await t.test("7. GET /api/bank-accounts/transactions returns transaction list", async () => {
     const res = await request({
       method: "GET",
@@ -463,7 +483,7 @@ test("Bank Accounts Backend Relational Persistence Suite", async (t) => {
     const json = await res.json();
     assert.equal(res.status, 200);
     assert.equal(json.success, true);
-    assert.equal(json.data.length, 2);
+    assert.equal(json.data.length, 3);
     assert.equal(json.data[0].id, "tx-201");
     assert.equal(json.data[1].id, "tx-202");
   });

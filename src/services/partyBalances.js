@@ -77,7 +77,9 @@ export function calculateInvoiceSettlement(invoice, { kind = "sale", payments = 
   const invoiceKey = recordId(invoice);
   const linkedAmount = uniquePayments(payments).reduce((sum, payment) => sum + allocationFor(payment, invoice), 0);
   const recordedPaid = explicitPaid(invoice, kind);
-  const rawPaid = Math.max(recordedPaid, linkedAmount);
+  // The invoice's own paid amount is the initial settlement; separately linked
+  // Payment In/Out records are additional settlements and must be added once.
+  const rawPaid = recordedPaid + linkedAmount;
   const paid = Math.min(total, rawPaid);
   const noteField = kind === "sale" ? invoice?.creditNoteAppliedAmount : invoice?.debitNoteAppliedAmount ?? invoice?.purchaseReturnAppliedAmount;
   const invoiceRefs = new Set([invoiceKey, invoice?.invoiceId, invoice?.form?.invoiceNumber, invoice?.invoiceNumber, invoice?.billNumber].filter(Boolean).map(String));

@@ -10,8 +10,6 @@ const routesWithExistingBackAction = [
   "/company-profile",
   "/edit-profile",
   "/sales/pos",
-  "/business-growth/online-store",
-  "/business-growth/smart-ads",
 ];
 
 // Renders the main layout interface.
@@ -25,8 +23,7 @@ function MainLayout() {
   const isFullscreenRoute = pathname === "/sales/pos";
   const isTransactionRoute = transactionRoutes.includes(pathname);
   const isReportsRoute = pathname.startsWith("/reports");
-  const hasExistingBackAction = routesWithExistingBackAction.includes(pathname)
-    || pathname.startsWith("/business-growth/marketing-tools/editor/");
+  const hasExistingBackAction = routesWithExistingBackAction.includes(pathname);
   const showBackButton = pathname !== "/" && pathname !== "/dashboard" && !hasExistingBackAction
     && Number(window.history.state?.idx) > 0;
 

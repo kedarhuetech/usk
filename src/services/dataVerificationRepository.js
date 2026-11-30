@@ -2,13 +2,8 @@ import { getInventoryItems } from "./itemsStorage.js";
 import { getParties } from "./partiesStorage.js";
 import { getSaleInvoices } from "./salesStorage.js";
 import { getPurchaseBills } from "./purchaseBillsStorage.js";
-import { transactionsDb } from "./databaseRepository.js";
-import {
-  loadBusinessItems,
-  loadBusinessParties,
-  loadSalesInvoices,
-  loadPurchaseBills,
-} from "./businessRecords.js";
+import { itemsDb, partiesDb, transactionsDb, partitionTransactionsByStore } from "./databaseRepository.js";
+import { isDatabaseMode } from "./dataStorageConfig.js";
 
 function readRecords(name, read) {
   let records;
@@ -18,38 +13,37 @@ function readRecords(name, read) {
   return records;
 }
 
-// Relational & Local adapter for Verify My Data. Synchronizes with company-scoped
-// business data while maintaining seamless offline fallback.
+// Database mode is fail-closed: caches are never used to claim a verified result.
 export const dataVerificationRepository = {
+  async getSnapshot() {
+    if (!isDatabaseMode()) {
+      return {
+        items: readRecords("Items", getInventoryItems),
+        parties: readRecords("Parties", getParties),
+        salesInvoices: readRecords("Sales", getSaleInvoices),
+        purchaseBills: readRecords("Purchases", getPurchaseBills),
+      };
+    }
+    const [items, parties, allTransactions] = await Promise.all([
+      itemsDb.listAll({ throwOnError: true }),
+      partiesDb.listAll({ throwOnError: true }),
+      transactionsDb.listAll({ throwOnError: true }),
+    ]);
+    const transactions = partitionTransactionsByStore(allTransactions);
+    return { items, parties, salesInvoices: transactions.sales, purchaseBills: transactions.purchases };
+  },
   async getItems() {
-    try {
-      const live = await loadBusinessItems();
-      if (Array.isArray(live) && live.length > 0) return live;
-    } catch {}
-    return readRecords("Items", getInventoryItems);
+    return isDatabaseMode() ? itemsDb.listAll({ throwOnError: true }) : readRecords("Items", getInventoryItems);
   },
   async getParties() {
-    try {
-      const live = await loadBusinessParties();
-      if (Array.isArray(live) && live.length > 0) return live;
-    } catch {}
-    return readRecords("Parties", getParties);
+    return isDatabaseMode() ? partiesDb.listAll({ throwOnError: true }) : readRecords("Parties", getParties);
   },
   async getSales() {
-    try {
-      const allTx = await transactionsDb.listAll();
-      if (Array.isArray(allTx)) {
-        const sales = allTx.filter((t) => t.transactionType === "sale" || t.transactionType === "pos" || t.type === "sale" || t.type === "pos");
-        if (sales.length > 0) return sales;
-      }
-    } catch {}
-    return readRecords("Sales", getSaleInvoices);
+    if (!isDatabaseMode()) return readRecords("Sales", getSaleInvoices);
+    return partitionTransactionsByStore(await transactionsDb.listAll({ throwOnError: true })).sales;
   },
   async getPurchases() {
-    try {
-      const live = await loadPurchaseBills();
-      if (Array.isArray(live) && live.length > 0) return live;
-    } catch {}
-    return readRecords("Purchases", getPurchaseBills);
+    if (!isDatabaseMode()) return readRecords("Purchases", getPurchaseBills);
+    return partitionTransactionsByStore(await transactionsDb.listAll({ throwOnError: true })).purchases;
   },
 };

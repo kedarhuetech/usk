@@ -1,5 +1,4 @@
 // Connects each application page to its route.
-import BusinessGrowthGuard from "./pages/BusinessGrowth/BusinessGrowthGuard";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import MainLayout from "./layouts/MainLayout";
 import Settings from "./pages/Settings/Settings";
@@ -10,13 +9,6 @@ import Reports from "./pages/Reports/Reports";
 import AllTransactionsReport from "./pages/Reports/AllTransactionsReport";
 import ProfitAndLossReport from "./pages/Reports/ProfitAndLossReport";
 import Dashboard from "./pages/Dashboard/Dashboard";
-import GoogleProfileManager from "./pages/BusinessGrowth/GoogleProfileManager";
-import MarketingStudioEditor from "./pages/BusinessGrowth/MarketingStudioEditor";
-import MarketingStudioHome from "./pages/BusinessGrowth/MarketingStudioHome";
-import CustomerStorefront from "./pages/BusinessGrowth/OnlineStore/CustomerStorefront";
-import OnlineStore from "./pages/BusinessGrowth/OnlineStore/OnlineStore";
-import SmartAds from "./pages/BusinessGrowth/SmartAds/SmartAds";
-import WhatsAppMarketing from "./pages/BusinessGrowth/WhatsAppMarketing";
 import ItemsDashboard from "./pages/Items/ItemsDashboard";
 import USKNetwork from "./pages/Parties/USKNetwork";
 import PartyDetails from "./pages/Parties/PartyDetails";
@@ -71,7 +63,6 @@ function App() {
         <Routes>
         <Route path="/login" element={<AuthPage initialMode="login" />} />
         <Route path="/register" element={<AuthPage initialMode="register" />} />
-        <Route path="/store/:storeId" element={<CustomerStorefront />} />
         <Route path="/privacy-policy" element={<PrivacyPolicy />} />
         <Route path="/terms" element={<TermsOfService />} />
         <Route path="/data-deletion" element={<DataDeletion />} />
@@ -87,7 +78,6 @@ function App() {
           <Route path="purchase" element={<Navigate to="/purchase-expense/purchase-bills" replace />} />
           <Route path="purchase-expense" element={<Navigate to="/purchase-expense/purchase-bills" replace />} />
           <Route path="cash-bank" element={<Navigate to="/cash-bank/bank-accounts" replace />} />
-          <Route path="business-growth" element={<Navigate to="/business-growth/google-profile-manager" replace />} />
           <Route path="sync-share-backup" element={<Navigate to="/sync-share-backup/backup-to-computer" replace />} />
           <Route path="utilities" element={<Navigate to="/utilities/import-items" replace />} />
           <Route path="inventory" element={<Navigate to="/items" replace />} />
@@ -100,31 +90,6 @@ function App() {
           <Route path="parties/whatsapp-connect" element={<WhatsAppConnect />} />
           <Route path="parties/business-network" element={<Navigate to="/parties/usk-network" replace />} />
           <Route path="parties/usk-network" element={<USKNetwork />} />
-
-          {/* Protected Business Growth Section */}
-          <Route element={<BusinessGrowthGuard />}>
-            <Route
-              path="business-growth/google-profile-manager"
-              element={<GoogleProfileManager />}
-            />
-            <Route
-              path="business-growth/marketing-tools"
-              element={<MarketingStudioHome />}
-            />
-            <Route
-              path="business-growth/marketing-tools/editor/:templateId"
-              element={<MarketingStudioEditor />}
-            />
-            <Route
-              path="business-growth/whatsapp-marketing"
-              element={<WhatsAppMarketing />}
-            />
-            <Route
-              path="business-growth/online-store"
-              element={<OnlineStore />}
-            />
-            <Route path="business-growth/smart-ads" element={<SmartAds />} />
-          </Route>
 
           <Route path="sales/sale-invoices" element={<SaleInvoices />} />
           <Route path="sales/estimate-quotation" element={<FeatureRouteGuard featureKey="enableEstimateQuotation" fallback="/sales/sale-invoices"><EstimateQuotation /></FeatureRouteGuard>} />

@@ -40,18 +40,18 @@ import {
   FiEye,
 } from "react-icons/fi";
 import { useNavigate, useParams } from "react-router-dom";
-import Button from "../../components/Common/Button";
-import Card from "../../components/Common/Card";
-import { defaultBrandKit, getTemplateById } from "../../constants/marketingStudioData";
-import { getSessionDesignById, saveSessionDesign } from "../../services/marketingStudio/sessionDesignService";
+import Button from "../src/components/Common/Button";
+import Card from "../src/components/Common/Card";
+import { defaultBrandKit, getTemplateById } from "../src/constants/marketingStudioData";
+import { getSessionDesignById, saveSessionDesign } from "../src/services/marketingStudio/sessionDesignService";
 import {
   STOCK_MEDIA_PAGE_SIZE,
   STOCK_MEDIA_PROVIDERS,
   fetchStockMediaProviderStatuses,
   getStockMediaProviderStatus,
   searchImages,
-} from "../../services/marketingStudio/stockMediaService";
-import { getCode128Bars } from "../../utils/barcode";
+} from "../src/services/marketingStudio/stockMediaService";
+import { getCode128Bars } from "../src/utils/barcode";
 
 const MIN_ELEMENT_SIZE = 24;
 const TEXT_FONT_OPTIONS = ["Inter", "Arial", "Georgia", "Times New Roman", "Trebuchet MS", "Verdana", "Courier New"];

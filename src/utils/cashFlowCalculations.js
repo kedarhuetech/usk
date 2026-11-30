@@ -379,32 +379,14 @@ export function buildCashFlowEntries(params = {}) {
     }
   }
 
-  // 3. Payment-Ins (with duplicate prevention for linked sales)
+  // 3. Payment-Ins are distinct settlement movements from invoice initial payments.
   for (const pi of safePaymentIns) {
     const entry = extractPaymentInMovement(pi);
     if (!entry) continue;
-
-    // Check if this Payment-In is linked to a sale that already counted the cash at creation
-    if (entry.linkedInvoiceId) {
-      const linkedSale = processedSales.find(
-        (s) => String(s.id) === String(entry.linkedInvoiceId) ||
-               String(s.refNo) === String(entry.linkedInvoiceId) ||
-               String(s.raw?.invoiceNumber || "") === String(entry.linkedInvoiceId)
-      );
-
-      // If the sale invoice already recorded cashIn > 0 for this receipt, prevent double counting
-      if (linkedSale && linkedSale.cashIn > 0) {
-        // Invoice already recorded the cash movement, avoid counting it twice
-        entry.cashIn = 0;
-        entry.isDuplicate = true;
-        entry.duplicateReason = `Payment already recorded in Sale Invoice #${linkedSale.refNo}`;
-      }
-    }
-
     list.push(entry);
   }
 
-  // 4. Payment-Outs (with duplicate prevention for linked purchases / credit notes)
+  // 4. Payment-Outs are distinct settlement movements from bill initial payments.
   for (const po of safePaymentOuts) {
     const entry = extractPaymentOutMovement(po);
     if (!entry) continue;
@@ -413,17 +395,6 @@ export function buildCashFlowEntries(params = {}) {
       // Credit note refund already handled elsewhere
       entry.cashOut = 0;
       entry.isDuplicate = true;
-    } else if (entry.linkedInvoiceId) {
-      const linkedPurch = processedPurchases.find(
-        (p) => String(p.id) === String(entry.linkedInvoiceId) ||
-               String(p.refNo) === String(entry.linkedInvoiceId) ||
-               String(p.raw?.billNumber || "") === String(entry.linkedInvoiceId)
-      );
-      if (linkedPurch && linkedPurch.cashOut > 0) {
-        entry.cashOut = 0;
-        entry.isDuplicate = true;
-        entry.duplicateReason = `Payment already recorded in Purchase Bill #${linkedPurch.refNo}`;
-      }
     }
 
     list.push(entry);

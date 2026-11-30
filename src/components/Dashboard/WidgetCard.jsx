@@ -3,7 +3,6 @@ import Card from "../Common/Card";
 
 const widgetRouteMap = {
   whatsapp: "/parties/whatsapp-connect",
-  google: "/business-growth/google-profile-manager",
 };
 
 // Renders the widget card interface.

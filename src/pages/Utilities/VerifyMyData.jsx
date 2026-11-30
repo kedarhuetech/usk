@@ -24,8 +24,8 @@ function VerifyMyData() {
         <p className="text-sm font-semibold text-blue-700">Utilities</p>
         <h1 className="mt-1 text-2xl font-bold text-slate-900">Verify My Data</h1>
         <p className="mt-2 max-w-3xl text-sm text-slate-600">
-          Check locally saved USV records for transaction total mismatches and broken item or party ID references.
-          Verification reads browser storage and never changes it.
+          Check the current business records for transaction total mismatches and broken item or party ID references.
+          Verification reads the configured data source and never changes records.
         </p>
       </div>
 
@@ -34,8 +34,8 @@ function VerifyMyData() {
           <div className="flex gap-3">
             <FiShield className="mt-1 h-5 w-5 shrink-0 text-blue-600" />
             <div>
-              <h2 className="font-semibold text-slate-900">Read-only local verification</h2>
-              <p className="mt-1 text-sm text-slate-600">USV checks items, parties, sales, and purchases saved in this browser. The check does not contact the database.</p>
+              <h2 className="font-semibold text-slate-900">Read-only data verification</h2>
+              <p className="mt-1 text-sm text-slate-600">USV checks items, parties, sales, and purchases from the configured data source. In database mode, records are fetched using the authenticated API.</p>
             </div>
           </div>
           <Button onClick={startVerification} disabled={checking} className="bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60">
@@ -47,19 +47,20 @@ function VerifyMyData() {
 
       {!result && (
         <Card className="p-5 text-sm text-slate-600">
-          Stock movement reconciliation and party balance reconciliation are not available because USV does not currently store the complete movement, payment, and transaction-to-party history required for those checks. Sales and purchases saved only in the database and not copied to this browser are not included.
+          Stock movement reconciliation and party balance reconciliation are not available because USV does not currently store the complete movement, payment, and transaction-to-party history required for those checks.
         </Card>
       )}
 
       {result && (
         <>
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <SummaryCard label="Status" value={result.status || (result.failed ? "BLOCKED" : "NOT CHECKED")} />
             <SummaryCard label="Records checked" value={result.recordsChecked} />
             <SummaryCard label="Issues found" value={result.issues.length} />
             <SummaryCard label="Checks incomplete" value={result.incompleteChecks.length} />
           </div>
 
-          {result.failed && <Card className="border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">No records were reported as checked because browser-local storage could not be read.</Card>}
+          {result.failed && <Card role="alert" className="border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Verification was blocked because one or more required datasets could not be read. No records were reported as checked.</Card>}
 
           <Card className="p-5">
             <h2 className="font-semibold text-slate-900">Issues</h2>

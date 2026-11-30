@@ -5,8 +5,10 @@ import { FiAlertCircle, FiCamera, FiCheckCircle, FiImage, FiSearch, FiUpload, Fi
 import * as XLSX from "xlsx";
 import Button from "../../components/Common/Button";
 import Card from "../../components/Common/Card";
-import { loadBusinessItems, saveBusinessItem } from "../../services/businessRecords";
+import { saveBusinessItem } from "../../services/businessRecords";
 import { getInventoryItems } from "../../services/itemsStorage";
+import { itemsDb } from "../../services/databaseRepository.js";
+import { isDatabaseMode } from "../../services/dataStorageConfig.js";
 import { useAppSettings } from "../../hooks/useAppSettings";
 import { rowsToItems } from "../../services/itemImportExport.js";
 
@@ -502,7 +504,9 @@ function ImportItems() {
     setBarcodeSaving(true);
     setLookupState({ status: "loading", message: "Checking duplicates and saving the approved item..." });
     try {
-      const existingItems = getInventoryItems();
+      const existingItems = isDatabaseMode()
+        ? await itemsDb.listAll({ throwOnError: true })
+        : getInventoryItems();
       const duplicate = existingItems.some((item) => (
         String(item.itemCode || "").trim().toLowerCase() === reviewItem.itemCode.trim().toLowerCase()
         || (
@@ -547,12 +551,9 @@ function ImportItems() {
           ? await parseExcel(file)
           : (() => { throw new Error("Unsupported file type. Choose a .xlsx, .xls, or .csv file."); })();
       if (parsed.length > maxRows) throw new Error(`Import up to ${maxRows} rows at a time.`);
-      let existingItems = [];
-      try {
-        existingItems = await loadBusinessItems();
-      } catch {
-        try { existingItems = getInventoryItems(); } catch {}
-      }
+      const existingItems = isDatabaseMode()
+        ? await itemsDb.listAll({ throwOnError: true })
+        : getInventoryItems();
       setRows(validateRows(parsed, existingItems));
     } catch (error) {
       setFileError(error.message || "Could not read this file.");
@@ -574,7 +575,9 @@ function ImportItems() {
     const failures = [];
     let existingItems;
     try {
-      existingItems = await loadBusinessItems().catch(() => getInventoryItems());
+      existingItems = isDatabaseMode()
+        ? await itemsDb.listAll({ throwOnError: true })
+        : getInventoryItems();
     } catch (error) {
       setSaving(false);
       setMessageTone("error");
