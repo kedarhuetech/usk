@@ -2,8 +2,9 @@ import { initialChequeStatus, validateCheque, validateChequeStatusChange } from 
 import { cashBankDb } from "./databaseRepository.js";
 import { isDatabaseMode } from "./dataStorageConfig.js";
 import { getActiveBusinessId } from "../config/businessConfig.js";
+import { CHEQUE_STORAGE_KEY } from "../constants/storageKeys.js";
 
-export const CHEQUE_STORAGE_KEY = "usv.cheques.v1";
+export { CHEQUE_STORAGE_KEY };
 
 export function getChequeStorageKey() {
   const companyId = getActiveBusinessId();

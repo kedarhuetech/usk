@@ -4,6 +4,7 @@ import { FiPrinter, FiChevronDown, FiChevronUp } from "react-icons/fi";
 import { RiFileExcel2Line } from "react-icons/ri";
 import { isDatabaseMode } from "../../services/dataStorageConfig";
 import { transactionsDb } from "../../services/databaseRepository";
+import { readTransactionCollection } from "../../services/transactionRepository.js";
 import { apiRequest } from "../../services/apiClient.js";
 import { calculateProfitAndLoss, fetchAllPeriodTransactions, buildProfitAndLossPrintRows } from "../../services/profitAndLossCalculations.js";
 import { buildUnifiedDocumentHtml, openPrintWindow } from "../../services/unifiedPrintService.js";
@@ -12,11 +13,8 @@ import { buildUnifiedDocumentHtml, openPrintWindow } from "../../services/unifie
 const readLocal = (...keys) => {
   for (const key of keys) {
     try {
-      const val = window.localStorage.getItem(key);
-      if (val) {
-        const parsed = JSON.parse(val);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
+      const parsed = readTransactionCollection(key);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
     } catch {}
   }
   return [];

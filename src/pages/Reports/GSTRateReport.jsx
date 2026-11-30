@@ -24,6 +24,8 @@ import {
   transactionStorageKeys,
 } from "../../services/transactionRepository.js";
 import { businessDataChangedEvent } from "../../services/businessDataChanged.js";
+import { isDatabaseMode } from "../../services/dataStorageConfig.js";
+import { transactionsDb } from "../../services/databaseRepository.js";
 import {
   formatDateDMY,
   getPresetDateRange,
@@ -74,13 +76,23 @@ export default function GSTRateReport({ initialTab = "summary" }) {
   const [search, setSearch] = useState("");
   const [sortAsc, setSortAsc] = useState(false); // false = newest first
   const [refreshTrigger, setRefreshTrigger] = useState(0);
+  const [databaseLoadError, setDatabaseLoadError] = useState(() => isDatabaseMode() ? "Loading current report data from the database…" : "");
 
   // Sync with data changes across USV
   useEffect(() => {
-    const handleUpdate = () => setRefreshTrigger((k) => k + 1);
+    let mounted = true;
+    const refreshFromDatabase = async () => {
+      if (!isDatabaseMode()) return;
+      try { await transactionsDb.listAll({ throwOnError: true }); if (mounted) setDatabaseLoadError(""); }
+      catch (error) { console.error("[GST Rate Report] Database refresh failed:", error); if (mounted) setDatabaseLoadError("Could not refresh GST transactions from the database. Cached figures are hidden."); }
+      finally { if (mounted) setRefreshTrigger((k) => k + 1); }
+    };
+    const handleUpdate = () => { setRefreshTrigger((k) => k + 1); refreshFromDatabase(); };
+    refreshFromDatabase();
     window.addEventListener(businessDataChangedEvent, handleUpdate);
     window.addEventListener("storage", handleUpdate);
     return () => {
+      mounted = false;
       window.removeEventListener(businessDataChangedEvent, handleUpdate);
       window.removeEventListener("storage", handleUpdate);
     };
@@ -97,21 +109,23 @@ export default function GSTRateReport({ initialTab = "summary" }) {
   // 1. Load actual data from repositories
   const sales = useMemo(() => {
     void refreshTrigger;
+    if (isDatabaseMode() && databaseLoadError) return [];
     try {
       return getSaleInvoices() || [];
     } catch {
       return readLocal("ledgerly:saleInvoices.v1");
     }
-  }, [refreshTrigger]);
+  }, [refreshTrigger, databaseLoadError]);
 
   const purchases = useMemo(() => {
     void refreshTrigger;
+    if (isDatabaseMode() && databaseLoadError) return [];
     try {
       return getPurchaseBills() || [];
     } catch {
       return readLocal("ledgerly:purchaseBills.v1");
     }
-  }, [refreshTrigger]);
+  }, [refreshTrigger, databaseLoadError]);
 
   const parties = useMemo(() => {
     void refreshTrigger;
@@ -120,7 +134,7 @@ export default function GSTRateReport({ initialTab = "summary" }) {
     } catch {
       return readLocal("ledgerly:parties.v1");
     }
-  }, [refreshTrigger]);
+  }, [refreshTrigger, databaseLoadError]);
 
   const companyProfile = useMemo(() => {
     void refreshTrigger;
@@ -129,17 +143,19 @@ export default function GSTRateReport({ initialTab = "summary" }) {
     } catch {
       return readLocal("ledgerly:companyProfile.v1")?.[0] || {};
     }
-  }, [refreshTrigger]);
+  }, [refreshTrigger, databaseLoadError]);
 
   const saleReturns = useMemo(() => {
     void refreshTrigger;
+    if (isDatabaseMode() && databaseLoadError) return [];
     return readLocal("ledgerly:saleReturns.v1");
-  }, [refreshTrigger]);
+  }, [refreshTrigger, databaseLoadError]);
 
   const purchaseReturns = useMemo(() => {
     void refreshTrigger;
+    if (isDatabaseMode() && databaseLoadError) return [];
     return readLocal("ledgerly:purchaseReturns.v1");
-  }, [refreshTrigger]);
+  }, [refreshTrigger, databaseLoadError]);
 
   const saleUiActions = useMemo(() => {
     void refreshTrigger;
@@ -454,6 +470,7 @@ export default function GSTRateReport({ initialTab = "summary" }) {
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-slate-50">
+      {databaseLoadError && <div role="alert" className="m-3 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">{databaseLoadError}</div>}
       {/* Top Header */}
       <header className="flex min-h-[64px] flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3">
         <div>

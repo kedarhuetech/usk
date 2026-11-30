@@ -3,11 +3,12 @@ import { FiPrinter, FiChevronDown } from "react-icons/fi";
 import { RiFileExcel2Line } from "react-icons/ri";
 import * as XLSX from "xlsx";
 import { buildUnifiedDocumentHtml, openPrintWindow } from "../../services/unifiedPrintService.js";
+import { readTransactionCollection } from "../../services/transactionRepository.js";
 
 function readLocal(...keys) {
   for (const key of keys) {
     try {
-      const val = JSON.parse(window.localStorage.getItem(key) || "[]");
+      const val = readTransactionCollection(key);
       if (Array.isArray(val) && val.length > 0) return val;
     } catch {}
   }
@@ -86,8 +87,9 @@ export default function ItemReportByParty() {
     sales.forEach((s) => {
       if (s.cancelled || s.status === "Cancelled") return;
       const dateYmd = parseYMD(s.form?.invoiceDate || s.invoiceDate || s.date || s.createdAt);
-      if (from && dateYmd && dateYmd < from) return;
-      if (to && dateYmd && dateYmd > to) return;
+      if ((from || to) && !dateYmd) return;
+      if (from && dateYmd < from) return;
+      if (to && dateYmd > to) return;
       // Party filter
       if (query) {
         const customer = (s.form?.customer || s.customer || s.partyName || "").toLowerCase();
@@ -112,8 +114,9 @@ export default function ItemReportByParty() {
     purchases.forEach((p) => {
       if (p.cancelled || p.status === "Cancelled") return;
       const dateYmd = parseYMD(p.form?.billDate || p.form?.invoiceDate || p.billDate || p.date || p.createdAt);
-      if (from && dateYmd && dateYmd < from) return;
-      if (to && dateYmd && dateYmd > to) return;
+      if ((from || to) && !dateYmd) return;
+      if (from && dateYmd < from) return;
+      if (to && dateYmd > to) return;
       if (query) {
         const supplier = (p.form?.customer || p.supplier || p.partyName || p.party || "").toLowerCase();
         if (!supplier.includes(query)) return;

@@ -18,6 +18,8 @@ import {
 } from "../services/whatsappConnectionStore.js";
 import { getMetaPermissions, getMetaUser, normalizeMetaError } from "../services/metaOAuthService.js";
 import { ensureWhatsAppTestConnection } from "../services/whatsappTestModeService.js";
+import { requireAuth } from "../middleware/authMiddleware.js";
+import { runWithBusinessContext } from "../utils/businessContext.js";
 
 const router = Router();
 const OAUTH_COOKIE_PATH = "/api/auth/whatsapp";
@@ -74,19 +76,25 @@ function publicWhatsAppAuthState(config = getWhatsAppOAuthConfig()) {
   };
 }
 
-router.get("/whatsapp", (req, res) => {
+function startWhatsAppOAuth(req, res, respondWithUrl = false) {
   try {
-    const { authorizationUrl, stateCookie, maxAgeMs } = buildWhatsAppAuthorizationRequest(req.query.returnTo);
+    const { authorizationUrl, stateCookie, maxAgeMs } = buildWhatsAppAuthorizationRequest(
+      req.body?.returnTo || req.query.returnTo,
+      req.user.businessId,
+    );
     res.cookie(WHATSAPP_OAUTH_STATE_COOKIE, stateCookie, oauthCookieOptions(req, maxAgeMs));
-    return res.redirect(authorizationUrl);
+    return respondWithUrl ? res.json({ success: true, authorizationUrl }) : res.redirect(authorizationUrl);
   } catch (error) {
     const normalized = normalizeMetaError(error, "Unable to start WhatsApp Business OAuth");
-    setWhatsAppConnectionError(normalized.message);
+    if (respondWithUrl) return res.status(503).json({ success: false, message: normalized.message });
     return res.redirect(whatsappRedirect("error", normalized.message));
   }
-});
+}
 
-router.post("/whatsapp/test-connect", async (_req, res) => {
+router.post("/whatsapp/start", requireAuth, (req, res) => startWhatsAppOAuth(req, res, true));
+router.get("/whatsapp", requireAuth, (req, res) => startWhatsAppOAuth(req, res));
+
+router.post("/whatsapp/test-connect", requireAuth, async (_req, res) => {
   const config = getWhatsAppOAuthConfig();
   try {
     await ensureWhatsAppTestConnection({ forceRefresh: true });
@@ -131,7 +139,7 @@ router.post("/whatsapp/test-connect", async (_req, res) => {
   }
 });
 
-router.post("/whatsapp/embedded-signup", async (req, res) => {
+router.post("/whatsapp/embedded-signup", requireAuth, async (req, res) => {
   const config = getWhatsAppOAuthConfig();
   if (!config.embeddedSignupConfigured) {
     return res.status(503).json({
@@ -226,25 +234,26 @@ router.get("/whatsapp/callback", async (req, res) => {
   const stateCookie = readCookie(req, WHATSAPP_OAUTH_STATE_COOKIE) || readCookie(req, "vyapar_whatsapp_oauth_state");
   clearWhatsAppOAuthStateCookie(req, res);
 
+  const stateRecord = validateWhatsAppOAuthState(String(state || ""), stateCookie);
+  if (!stateRecord?.businessId) {
+    return res.redirect(whatsappRedirect("error", "WhatsApp OAuth state is invalid or expired."));
+  }
+  const businessId = stateRecord.businessId;
+
   if (error) {
     const message = String(error_description || error || "WhatsApp Business login was cancelled.");
-    setWhatsAppConnectionError(message);
-    return res.redirect(whatsappRedirect("error", message));
-  }
-
-  if (!validateWhatsAppOAuthState(String(state || ""), stateCookie)) {
-    const message = "WhatsApp OAuth state is invalid or expired.";
-    setWhatsAppConnectionError(message);
+    setWhatsAppConnectionError(message, businessId);
     return res.redirect(whatsappRedirect("error", message));
   }
 
   if (!code) {
     const message = "WhatsApp authorization code missing.";
-    setWhatsAppConnectionError(message);
+    setWhatsAppConnectionError(message, businessId);
     return res.redirect(whatsappRedirect("error", message));
   }
 
-  try {
+  return runWithBusinessContext(businessId, async () => {
+   try {
     const shortLivedToken = await exchangeWhatsAppCodeForAccessToken(String(code));
     let tokenPayload = shortLivedToken;
     let longLived = false;
@@ -280,17 +289,18 @@ router.get("/whatsapp/callback", async (req, res) => {
         longLived,
         obtainedAt: new Date().toISOString(),
       },
-    });
+    }, businessId);
 
     return res.redirect(whatsappRedirect("connected"));
   } catch (callbackError) {
     const normalized = normalizeMetaError(callbackError, "WhatsApp OAuth callback failed");
-    setWhatsAppConnectionError(normalized.message);
+    setWhatsAppConnectionError(normalized.message, businessId);
     return res.redirect(whatsappRedirect("error", normalized.message));
-  }
+   }
+  });
 });
 
-router.get("/whatsapp/status", async (_req, res) => {
+router.get("/whatsapp/status", requireAuth, async (_req, res) => {
   const config = getWhatsAppOAuthConfig();
   return res.json({
     success: true,
@@ -298,9 +308,9 @@ router.get("/whatsapp/status", async (_req, res) => {
   });
 });
 
-router.post("/whatsapp/disconnect", (_req, res) => {
+router.post("/whatsapp/disconnect", requireAuth, (req, res) => {
   const config = getWhatsAppOAuthConfig();
-  disconnectWhatsAppConnection();
+  disconnectWhatsAppConnection(req.user.businessId);
   return res.json({
     success: true,
     message: "WhatsApp Business disconnected",

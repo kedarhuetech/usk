@@ -1,5 +1,6 @@
 import { apiRequest } from "./apiClient.js";
 import { syncAllFromDatabase } from "./databaseRepository.js";
+import { clearMemoryCollections } from "./transactionRepository.js";
 import { notifyBusinessDataChanged } from "./businessDataChanged.js";
 
 /**
@@ -58,6 +59,7 @@ export function createLocalStorageBackupRestoreRepository(storage = typeof windo
         }
         throw new Error(`Restore failed; previous records were rolled back where possible. ${error.message}`, { cause: error });
       }
+      clearMemoryCollections();
       return { totalRestoredCount: actualEntries.length, stats: {} };
     },
   };

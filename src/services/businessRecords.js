@@ -202,7 +202,7 @@ export async function deleteBusinessParty(partyId) {
 export async function loadSalesInvoices() {
   if (isDatabaseMode()) {
     try {
-      const dbSales = await transactionsDb.listByType("sale");
+      const dbSales = await transactionsDb.listByType("sale", { throwOnError: true });
       if (Array.isArray(dbSales)) {
         const normalized = dbSales.map(normalizeInvoice);
         try {
@@ -282,7 +282,7 @@ export async function deleteBusinessSaleInvoice(invoiceId) {
 export async function loadPurchaseBills() {
   if (isDatabaseMode()) {
     try {
-      const dbPurchases = await transactionsDb.listByType("purchase");
+      const dbPurchases = await transactionsDb.listByType("purchase", { throwOnError: true });
       if (Array.isArray(dbPurchases)) {
         try {
           writeTransactionCollection(transactionStorageKeys.purchases, dbPurchases);
@@ -293,7 +293,8 @@ export async function loadPurchaseBills() {
         return dbPurchases;
       }
     } catch (e) {
-      console.warn("[MySQL] Falling back to local purchase bills:", e.message);
+      console.warn("[MySQL] Failed to load purchase bills:", e.message);
+      throw e;
     }
   }
   return getPurchaseBills();

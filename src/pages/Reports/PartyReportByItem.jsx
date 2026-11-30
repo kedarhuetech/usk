@@ -217,8 +217,9 @@ export default function PartyReportByItem() {
     sales.forEach((s) => {
       if (s.cancelled || s.status === "Cancelled") return;
       const dateYmd = parseYMD(s.form?.invoiceDate || s.date || s.createdAt);
-      if (from && dateYmd && dateYmd < from) return;
-      if (to && dateYmd && dateYmd > to) return;
+      if ((from || to) && !dateYmd) return;
+      if (from && dateYmd < from) return;
+      if (to && dateYmd > to) return;
 
       const pName = (s.form?.customer || s.customer || s.partyName || "Cash Sale").trim() || "Cash Sale";
       const stats = getPartyObj(pName);
@@ -257,8 +258,9 @@ export default function PartyReportByItem() {
     purchases.forEach((p) => {
       if (p.cancelled || p.status === "Cancelled") return;
       const dateYmd = parseYMD(p.form?.invoiceDate || p.form?.billDate || p.date || p.createdAt);
-      if (from && dateYmd && dateYmd < from) return;
-      if (to && dateYmd && dateYmd > to) return;
+      if ((from || to) && !dateYmd) return;
+      if (from && dateYmd < from) return;
+      if (to && dateYmd > to) return;
 
       const pName = (p.form?.customer || p.supplier || p.partyName || p.party || "Supplier").trim() || "Supplier";
       const stats = getPartyObj(pName);
@@ -296,8 +298,9 @@ export default function PartyReportByItem() {
     saleReturns.forEach((creditNote) => {
       if (creditNote.cancelled) return;
       const dateYmd = parseYMD(creditNote.date || creditNote.createdAt);
-      if (from && dateYmd && dateYmd < from) return;
-      if (to && dateYmd && dateYmd > to) return;
+      if ((from || to) && !dateYmd) return;
+      if (from && dateYmd < from) return;
+      if (to && dateYmd > to) return;
       const partyName = String(creditNote.party || creditNote.customer || creditNote.partyName || "Cash Sale").trim() || "Cash Sale";
       (creditNote.rows || []).forEach((row) => {
         const itemName = String(row.item || row.itemName || "").trim();

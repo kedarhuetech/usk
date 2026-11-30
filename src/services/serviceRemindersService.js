@@ -9,6 +9,7 @@ import {
   saveReminderRecords,
 } from "./serviceRemindersStorage.js";
 import { getCompanyProfile } from "./companyProfileStorage.js";
+import { apiRequest } from "./apiClient.js";
 
 const DAY_IN_MS = 86400000;
 
@@ -315,9 +316,7 @@ export function recordReminderNotification(recordId, channel = "in_app", details
  */
 export async function checkMetaWhatsAppConnection() {
   try {
-    const response = await fetch("/api/whatsapp-business/connection");
-    if (!response.ok) return { connected: false, configured: false };
-    const data = await response.json();
+    const data = await apiRequest("/whatsapp-business/connection");
     const templates = data.assets?.templates || [];
     const serviceTpl = templates.find((t) => t.name === "service_reminder_alert");
     return {
@@ -352,9 +351,8 @@ export async function sendServiceReminderViaMeta(record, companyName = "Sai Kira
   const message = formatReminderMessage(record, companyName);
 
   try {
-    const response = await fetch("/api/whatsapp-business/send", {
+    const result = await apiRequest("/whatsapp-business/send", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         recipientPhone: cleanPhone,
         templateName: "service_reminder_alert",
@@ -376,9 +374,7 @@ export async function sendServiceReminderViaMeta(record, companyName = "Sai Kira
       }),
     });
 
-    const result = await response.json().catch(() => ({}));
-
-    if (response.ok && result.success) {
+    if (result.success) {
       // Record successful notification in history
       const updated = recordReminderNotification(record.id, "meta_whatsapp", {
         message,
@@ -424,16 +420,14 @@ export async function sendServiceReminderViaMeta(record, companyName = "Sai Kira
  */
 export async function requestServiceReminderTemplateApproval() {
   try {
-    const response = await fetch("/api/whatsapp-business/templates/request-approval", {
+    const result = await apiRequest("/whatsapp-business/templates/request-approval", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         templateType: "service_reminder",
       }),
     });
 
-    const result = await response.json().catch(() => ({}));
-    if (response.ok && result.success) {
+    if (result.success) {
       return {
         success: true,
         message: result.message,

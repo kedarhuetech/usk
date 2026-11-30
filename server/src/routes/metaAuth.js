@@ -18,6 +18,8 @@ import {
   setMetaConnection,
   setMetaConnectionError,
 } from "../services/metaConnectionStore.js";
+import { requireAuth } from "../middleware/authMiddleware.js";
+import { runWithBusinessContext } from "../utils/businessContext.js";
 
 const router = Router();
 const OAUTH_COOKIE_PATH = "/api/auth/meta";
@@ -61,45 +63,49 @@ function smartAdsRedirect(status, message = "") {
   return url.toString();
 }
 
-router.get("/meta", (req, res) => {
+function startMetaOAuth(req, res, respondWithUrl = false) {
   try {
-    const { authorizationUrl, stateCookie, maxAgeMs } = buildMetaAuthorizationRequest(req.query.returnTo, {
-      rerequest: req.query.rerequest === "true",
+    const { authorizationUrl, stateCookie, maxAgeMs } = buildMetaAuthorizationRequest(req.body?.returnTo || req.query.returnTo, {
+      rerequest: req.body?.rerequest === true || req.body?.rerequest === "true" || req.query.rerequest === "true",
+      businessId: req.user.businessId,
     });
     res.cookie(META_OAUTH_STATE_COOKIE, stateCookie, oauthCookieOptions(req, maxAgeMs));
-    return res.redirect(authorizationUrl);
+    return respondWithUrl ? res.json({ success: true, authorizationUrl }) : res.redirect(authorizationUrl);
   } catch (error) {
     const normalized = normalizeMetaError(error, "Unable to start Meta OAuth");
-    setMetaConnectionError(normalized.message);
+    if (respondWithUrl) return res.status(503).json({ success: false, message: normalized.message });
     return res.redirect(smartAdsRedirect("error", normalized.message));
   }
-});
+}
+
+router.post("/meta/start", requireAuth, (req, res) => startMetaOAuth(req, res, true));
+router.get("/meta", requireAuth, (req, res) => startMetaOAuth(req, res));
 
 router.get("/meta/callback", async (req, res) => {
-  console.log("[DEBUG metaAuth] GET /api/auth/meta/callback entered. Query params:", req.query);
   const { code, state, error, error_description } = req.query;
   const stateCookie = readCookie(req, META_OAUTH_STATE_COOKIE) || readCookie(req, "vyapar_meta_oauth_state");
   clearMetaOAuthStateCookie(req, res);
 
+  const stateRecord = validateMetaOAuthState(String(state || ""), stateCookie);
+  if (!stateRecord?.businessId) {
+    return res.redirect(smartAdsRedirect("error", "Meta OAuth state is invalid or expired."));
+  }
+  const businessId = stateRecord.businessId;
+
   if (error) {
     const message = String(error_description || error || "Meta login was cancelled.");
-    setMetaConnectionError(message);
-    return res.redirect(smartAdsRedirect("error", message));
-  }
-
-  if (!validateMetaOAuthState(String(state || ""), stateCookie)) {
-    const message = "Meta OAuth state is invalid or expired.";
-    setMetaConnectionError(message);
+    setMetaConnectionError(message, businessId);
     return res.redirect(smartAdsRedirect("error", message));
   }
 
   if (!code) {
     const message = "Meta authorization code missing.";
-    setMetaConnectionError(message);
+    setMetaConnectionError(message, businessId);
     return res.redirect(smartAdsRedirect("error", message));
   }
 
-  try {
+  return runWithBusinessContext(businessId, async () => {
+   try {
     const shortLivedToken = await exchangeCodeForAccessToken(String(code));
     let tokenPayload = shortLivedToken;
     let longLived = false;
@@ -129,17 +135,18 @@ router.get("/meta/callback", async (req, res) => {
         longLived,
         obtainedAt: new Date().toISOString(),
       },
-    });
+    }, businessId);
 
     return res.redirect(smartAdsRedirect("connected"));
   } catch (callbackError) {
     const normalized = normalizeMetaError(callbackError, "Meta OAuth callback failed");
-    setMetaConnectionError(normalized.message);
+    setMetaConnectionError(normalized.message, businessId);
     return res.redirect(smartAdsRedirect("error", normalized.message));
-  }
+   }
+  });
 });
 
-router.get("/meta/status", (_req, res) => {
+router.get("/meta/status", requireAuth, (_req, res) => {
   const config = getMetaOAuthConfig();
   return res.json({
     success: true,
@@ -149,8 +156,8 @@ router.get("/meta/status", (_req, res) => {
   });
 });
 
-router.post("/meta/disconnect", (_req, res) => {
-  const connection = disconnectMetaConnection();
+router.post("/meta/disconnect", requireAuth, (req, res) => {
+  const connection = disconnectMetaConnection(req.user.businessId);
   return res.json({
     success: true,
     message: "Meta disconnected",

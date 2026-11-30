@@ -1,8 +1,9 @@
 import { itemsDb } from "./databaseRepository.js";
 import { isDatabaseMode } from "./dataStorageConfig.js";
 import { getScopedStorageKey } from "../config/businessConfig.js";
+import { INVENTORY_ITEMS_STORAGE_KEY } from "../constants/storageKeys.js";
 
-const INVENTORY_ITEMS_KEY = "ledgerly:inventoryItems.v1";
+const INVENTORY_ITEMS_KEY = INVENTORY_ITEMS_STORAGE_KEY;
 export const inventoryItemsStorageKey = INVENTORY_ITEMS_KEY;
 export const csvImportedItemsStorageKey = "ledgerly:itemsCsvImports.v1";
 export const itemUiOverridesStorageKey = "ledgerly:itemsUiOverrides.v1";

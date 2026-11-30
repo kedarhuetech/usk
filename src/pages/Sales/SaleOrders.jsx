@@ -519,46 +519,54 @@ export default function SaleOrders() {
       return;
     }
 
-    // Update the source quotation or proforma status if converted
-    if (value.convertedFromQuotationId) {
-      ["ledgerly:estimateQuotations.v1", "ledgerly:estimates.v1"].flatMap((k) => [getScopedStorageKey(k), k]).forEach((k) => {
-        try {
-          const list = JSON.parse(window.localStorage.getItem(k) || "[]");
-          window.localStorage.setItem(
-            k,
-            JSON.stringify(list.map((item) => item.id === value.convertedFromQuotationId ? { ...item, status: "Converted to Sale Order", convertedAt: new Date().toISOString(), conversionType: "Sale Order", convertedSaleOrderId: orderId } : item))
-          );
-        } catch {}
-      });
-      transactionsDb.save({
-        id: value.convertedFromQuotationId,
-        status: "Converted to Sale Order",
-        convertedAt: new Date().toISOString(),
-        conversionType: "Sale Order",
-        convertedSaleOrderId: orderId,
-      }).catch(() => {});
-      window.dispatchEvent(new CustomEvent("ledgerly:business-data-changed"));
-    } else if (value.convertedFromProformaId) {
-      ["ledgerly:proformaInvoices.v1", "ledgerly:proformas.v1"].flatMap((k) => [getScopedStorageKey(k), k]).forEach((k) => {
-        try {
-          const list = JSON.parse(window.localStorage.getItem(k) || "[]");
-          window.localStorage.setItem(
-            k,
-            JSON.stringify(list.map((item) => item.id === value.convertedFromProformaId ? { ...item, status: "Converted to Sale Order", convertedAt: new Date().toISOString(), conversionType: "Sale Order", convertedSaleOrderId: orderId } : item))
-          );
-        } catch (e) {}
-      });
-      transactionsDb.save({
-        id: value.convertedFromProformaId,
-        status: "Converted to Sale Order",
-        convertedAt: new Date().toISOString(),
-        conversionType: "Sale Order",
-        convertedSaleOrderId: orderId,
-      }).catch(() => {});
-      window.dispatchEvent(new CustomEvent("ledgerly:business-data-changed"));
+    // The order is committed. Keep it visible even if updating its source fails,
+    // and reuse its ID if the user retries the source-status update.
+    const nextOrders = orders.some((order) => String(order.id) === String(saved.id))
+      ? orders.map((order) => String(order.id) === String(saved.id) ? saved : order)
+      : [saved, ...orders];
+    persist(nextOrders);
+
+    const sourceConversion = value.convertedFromQuotationId
+      ? { id: value.convertedFromQuotationId, type: "estimate", keys: ["ledgerly:estimateQuotations.v1", "ledgerly:estimates.v1"] }
+      : value.convertedFromProformaId
+      ? { id: value.convertedFromProformaId, type: "proforma", keys: ["ledgerly:proformaInvoices.v1", "ledgerly:proformas.v1"] }
+      : null;
+
+    if (sourceConversion) {
+      const convertedAt = new Date().toISOString();
+      try {
+        const sourceRows = await transactionsDb.listByType(sourceConversion.type, { throwOnError: true });
+        const source = sourceRows.find((row) => String(row.id || row.invoiceId) === String(sourceConversion.id));
+        if (!source) throw new Error("The original quotation/proforma was not found in the database.");
+
+        await transactionsDb.save({
+          ...source,
+          status: "Converted to Sale Order",
+          convertedAt,
+          conversionType: "Sale Order",
+          convertedSaleOrderId: orderId,
+        });
+
+        sourceConversion.keys.flatMap((key) => [getScopedStorageKey(key), key]).forEach((key) => {
+          try {
+            const list = JSON.parse(window.localStorage.getItem(key) || "[]");
+            window.localStorage.setItem(key, JSON.stringify(list.map((item) =>
+              String(item.id || item.invoiceId) === String(sourceConversion.id)
+                ? { ...item, status: "Converted to Sale Order", convertedAt, conversionType: "Sale Order", convertedSaleOrderId: orderId }
+                : item
+            )));
+          } catch (error) {
+            console.warn("[SaleOrders] Source document cache update notice:", error?.message);
+          }
+        });
+        window.dispatchEvent(new CustomEvent("ledgerly:business-data-changed"));
+      } catch (err) {
+        setEditor((current) => current ? { ...current, value: { ...current.value, id: orderId } } : current);
+        toast.error(`Sale order saved, but the source status was not updated in the database: ${err?.message || "Unknown error"}. Save again to retry.`);
+        return;
+      }
     }
 
-    persist(editor.mode === "edit" ? orders.map((order) => order.id === saved.id ? saved : order) : [saved, ...orders]);
     setEditor(null);
     toast.success(editor.mode === "edit" ? "Sale order updated in database." : "Sale order saved to database.");
 

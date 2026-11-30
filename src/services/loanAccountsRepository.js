@@ -2,8 +2,9 @@ import { calculateLoanEmi, calculateLoanOutstanding, validateLoan, validateRepay
 import { cashBankDb } from "./databaseRepository.js";
 import { isDatabaseMode } from "./dataStorageConfig.js";
 import { getActiveBusinessId } from "../config/businessConfig.js";
+import { LOAN_ACCOUNTS_STORAGE_KEY } from "../constants/storageKeys.js";
 
-export const LOAN_ACCOUNTS_STORAGE_KEY = "usv.loanAccounts.v1";
+export { LOAN_ACCOUNTS_STORAGE_KEY };
 
 export function getLoanAccountsStorageKey() {
   const companyId = getActiveBusinessId();

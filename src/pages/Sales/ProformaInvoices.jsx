@@ -233,11 +233,15 @@ export default function ProformaInvoices() {
       message: `Delete proforma invoice ${entry.number}?`,
       confirmText: "Delete",
       confirmColor: "red",
-      onConfirm: () => {
-        setConfirmModal((prev) => ({ ...prev, isOpen: false }));
-        persist(proformas.filter((value) => value.id !== entry.id));
-        transactionsDb.remove(entry.id).catch(() => {});
-        toast.success(`Proforma invoice ${entry.number} deleted.`);
+      onConfirm: async () => {
+        try {
+          await transactionsDb.remove(entry.id);
+          persist(proformas.filter((value) => value.id !== entry.id));
+          setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+          toast.success(`Proforma invoice ${entry.number} deleted.`);
+        } catch (error) {
+          toast.error(error.message || `Could not delete proforma invoice ${entry.number}.`);
+        }
       },
     });
     setOpenMenu("");
@@ -267,7 +271,7 @@ export default function ProformaInvoices() {
     setOpenMenu(menuKey);
   };
 
-  const convertProforma = (entry, destination) => {
+  const convertProforma = async (entry, destination) => {
     setOpenMenu("");
     if (destination === "Sale") {
       navigate("/sales/sale-invoices/new", { state: { from: pathname, proformaConversion: entry } });
@@ -277,8 +281,14 @@ export default function ProformaInvoices() {
       navigate("/sales/sale-order", { state: { from: pathname, proformaConversion: entry } });
       return;
     }
-    persist(proformas.map((value) => value.id === entry.id ? { ...value, status: "Converted to Sale Order", convertedAt: new Date().toISOString(), conversionType: "Sale Order" } : value));
-    toast.success("Converted to Sale Order.");
+    const updated = { ...entry, status: `Converted to ${destination}`, convertedAt: new Date().toISOString(), conversionType: destination };
+    try {
+      await transactionsDb.save({ ...updated, transactionType: "proforma", type: "proforma", documentNumber: updated.number, transactionDate: updated.date, partyName: updated.customer, totalAmount: Number(updated.amount || 0), terms: updated.terms || "", notes: updated.description || "", description: updated.description || "" });
+      persist(proformas.map((value) => value.id === entry.id ? updated : value));
+      toast.success(`Converted to ${destination}.`);
+    } catch (error) {
+      toast.error(error.message || "Could not save proforma conversion.");
+    }
   };
 
   const openDocument = (entry, printNow = false) => {

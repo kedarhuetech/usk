@@ -20,6 +20,8 @@ import { calculateInvoiceSettlement } from "../../services/partyBalances.js";
 import { readTransactionCollection, writeTransactionCollection, transactionStorageKeys } from "../../services/transactionRepository.js";
 import { toast } from "../../components/Common/Toast.jsx";
 import ConfirmModal from "../../components/Common/ConfirmModal.jsx";
+import { isDatabaseMode } from "../../services/dataStorageConfig.js";
+import { transactionsDb } from "../../services/databaseRepository.js";
 
 function readLocal(...keys) {
   for (const key of keys) {
@@ -84,6 +86,7 @@ export default function AllTransactionsReport() {
   const [paymentType, setPaymentType] = useState("All Payment");
   const [search, setSearch] = useState("");
   const [refreshTrigger, setRefreshTrigger] = useState(0);
+  const [databaseLoadError, setDatabaseLoadError] = useState(() => isDatabaseMode() ? "Loading current transactions from the database…" : "");
   const [menuState, setMenuState] = useState(null);
   const [historyModal, setHistoryModal] = useState(null);
   const [printModalOpen, setPrintModalOpen] = useState(false);
@@ -92,10 +95,25 @@ export default function AllTransactionsReport() {
   const menuRef = useRef(null);
 
   useEffect(() => {
-    const handleUpdate = () => setRefreshTrigger((k) => k + 1);
+    let mounted = true;
+    const syncFromDatabase = async () => {
+      if (!isDatabaseMode()) return;
+      try {
+        await transactionsDb.listAll({ throwOnError: true });
+        if (mounted) setDatabaseLoadError("");
+      } catch (error) {
+        console.error("[All Transactions] Could not refresh report data from the database:", error);
+        if (mounted) setDatabaseLoadError("Could not refresh transactions from the database. Cached rows are hidden.");
+      } finally {
+        if (mounted) setRefreshTrigger((k) => k + 1);
+      }
+    };
+    const handleUpdate = () => { setRefreshTrigger((k) => k + 1); syncFromDatabase(); };
+    syncFromDatabase();
     window.addEventListener("ledgerly:business-data-changed", handleUpdate);
     window.addEventListener("storage", handleUpdate);
     return () => {
+      mounted = false;
       window.removeEventListener("ledgerly:business-data-changed", handleUpdate);
       window.removeEventListener("storage", handleUpdate);
     };
@@ -285,6 +303,7 @@ export default function AllTransactionsReport() {
   const purchaseJobWorks = useMemo(() => readLocal("ledgerly:purchaseJobWorks.v1"), [refreshTrigger]);
 
   const allRecords = useMemo(() => {
+    if (isDatabaseMode() && databaseLoadError) return [];
     const list = [
       ...sales.map((r, idx) => {
         const settlement = calculateInvoiceSettlement(r, { kind: "sale", payments: paymentIns });
@@ -529,6 +548,7 @@ export default function AllTransactionsReport() {
     saleOrders,
     purchaseOrders,
     deliveryChallans,
+    databaseLoadError,
   ]);
 
   // Handle Preset ranges
@@ -556,8 +576,9 @@ export default function AllTransactionsReport() {
   const filtered = useMemo(() => {
     return allRecords.filter((row) => {
       const ymd = parseYMD(row.date);
-      if (from && ymd && ymd < from) return false;
-      if (to && ymd && ymd > to) return false;
+      if ((from || to) && !ymd) return false;
+      if (from && ymd < from) return false;
+      if (to && ymd > to) return false;
 
       if (txnType === "Accounting Transactions (Finalized)") {
         if (!ACCOUNTING_TYPES.has(row.type)) return false;
@@ -632,6 +653,7 @@ export default function AllTransactionsReport() {
 
   return (
     <div className="flex h-full flex-col bg-white overflow-hidden text-slate-800">
+      {databaseLoadError && <div role="alert" className="mx-4 mt-3 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">{databaseLoadError}</div>}
       {/* Top Filter Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-4">
         <div className="flex flex-wrap items-center gap-3">

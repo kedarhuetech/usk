@@ -11,6 +11,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { pool } from "../db/mysql.js";
+import { runWithBusinessContext } from "../utils/businessContext.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, "../../.env"), quiet: true });
@@ -236,7 +237,7 @@ export async function requireAuth(req, res, next) {
   req.user = decoded;
   req.businessId = decoded.businessId;
   req.authToken = token;
-  next();
+  return runWithBusinessContext(decoded.businessId, next);
 }
 
 /**
@@ -266,6 +267,7 @@ export async function optionalAuth(req, _res, next) {
           req.user = decoded;
           req.businessId = decoded.businessId;
           req.authToken = token;
+          return runWithBusinessContext(decoded.businessId, next);
         }
       } catch {
         // Optional auth: on DB error, do not attach user

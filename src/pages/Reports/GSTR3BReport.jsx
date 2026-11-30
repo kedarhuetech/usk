@@ -17,6 +17,8 @@ import { getCompanyProfile } from "../../services/companyProfileStorage.js";
 import { calculateGSTR3BData } from "../../services/gstr3bService.js";
 import { readTransactionCollection, readTransactionValue, transactionStorageKeys } from "../../services/transactionRepository.js";
 import { buildUnifiedDocumentHtml, openPrintWindow } from "../../services/unifiedPrintService.js";
+import { isDatabaseMode } from "../../services/dataStorageConfig.js";
+import { transactionsDb } from "../../services/databaseRepository.js";
 
 function readLocal(key) {
   try {
@@ -57,13 +59,23 @@ export default function GSTR3BReport() {
   const [toMonthYear, setToMonthYear] = useState("11/2026");
   const [considerNonTaxAsExempted, setConsiderNonTaxAsExempted] = useState(false);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
+  const [databaseLoadError, setDatabaseLoadError] = useState(() => isDatabaseMode() ? "Loading current report data from the database…" : "");
 
   // Synchronize on business data events
   useEffect(() => {
-    const handler = () => setRefreshTrigger((k) => k + 1);
+    let mounted = true;
+    const refreshFromDatabase = async () => {
+      if (!isDatabaseMode()) return;
+      try { await transactionsDb.listAll({ throwOnError: true }); if (mounted) setDatabaseLoadError(""); }
+      catch (error) { console.error("[GSTR 3B] Database refresh failed:", error); if (mounted) setDatabaseLoadError("Could not refresh GST transactions from the database. Cached figures are hidden."); }
+      finally { if (mounted) setRefreshTrigger((k) => k + 1); }
+    };
+    const handler = () => { setRefreshTrigger((k) => k + 1); refreshFromDatabase(); };
+    refreshFromDatabase();
     window.addEventListener("ledgerly:business-data-changed", handler);
     window.addEventListener("storage", handler);
     return () => {
+      mounted = false;
       window.removeEventListener("ledgerly:business-data-changed", handler);
       window.removeEventListener("storage", handler);
     };
@@ -71,20 +83,22 @@ export default function GSTR3BReport() {
 
   // Master records loading
   const sales = useMemo(() => {
+    if (isDatabaseMode() && databaseLoadError) return [];
     try {
       return getSaleInvoices() || [];
     } catch {
       return readLocal("ledgerly:saleInvoices.v1");
     }
-  }, [refreshTrigger]);
+  }, [refreshTrigger, databaseLoadError]);
 
   const purchases = useMemo(() => {
+    if (isDatabaseMode() && databaseLoadError) return [];
     try {
       return getPurchaseBills() || [];
     } catch {
       return readLocal("ledgerly:purchaseBills.v1");
     }
-  }, [refreshTrigger]);
+  }, [refreshTrigger, databaseLoadError]);
 
   const parties = useMemo(() => {
     try {
@@ -92,7 +106,7 @@ export default function GSTR3BReport() {
     } catch {
       return readLocal("ledgerly:parties.v1");
     }
-  }, [refreshTrigger]);
+  }, [refreshTrigger, databaseLoadError]);
 
   const companyProfile = useMemo(() => {
     try {
@@ -103,8 +117,9 @@ export default function GSTR3BReport() {
   }, [refreshTrigger]);
 
   const saleReturns = useMemo(() => {
+    if (isDatabaseMode() && databaseLoadError) return [];
     return readLocal("ledgerly:saleReturns.v1");
-  }, [refreshTrigger]);
+  }, [refreshTrigger, databaseLoadError]);
 
   const saleUiActions = useMemo(() => {
     return readSaleUiActions();
@@ -326,6 +341,7 @@ export default function GSTR3BReport() {
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-slate-50 text-slate-800">
+      {databaseLoadError && <div role="alert" className="m-3 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">{databaseLoadError}</div>}
       {/* Top Filter Bar Matching Reference Screenshot */}
       <div className="sticky top-0 z-10 border-b border-slate-200 bg-white px-6 py-3 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-4">

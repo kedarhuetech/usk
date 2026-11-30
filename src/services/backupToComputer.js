@@ -1,14 +1,19 @@
-import { CASH_ADJUSTMENTS_STORAGE_KEY } from "./cashInHand.js";
-import { getChequeStorageKey, CHEQUE_STORAGE_KEY } from "./chequesRepository.js";
-import { inventoryItemsStorageKey } from "./itemsStorage.js";
-import { getLoanAccountsStorageKey, LOAN_ACCOUNTS_STORAGE_KEY } from "./loanAccountsRepository.js";
-import { partiesStorageKey } from "./partiesStorage.js";
-import { purchaseBillsStorageKey } from "./purchaseBillsStorage.js";
+import {
+  CASH_ADJUSTMENTS_STORAGE_KEY,
+  CHEQUE_STORAGE_KEY,
+  INVENTORY_ITEMS_STORAGE_KEY as inventoryItemsStorageKey,
+  LOAN_ACCOUNTS_STORAGE_KEY,
+  PARTIES_STORAGE_KEY as partiesStorageKey,
+} from "../constants/storageKeys.js";
 import { transactionStorageKeys } from "../constants/transactionStorageKeys.js";
-import { SERVICE_REMINDER_RECORDS_KEY } from "./serviceRemindersStorage.js";
+import { SERVICE_REMINDER_RECORDS_KEY } from "../constants/serviceReminderStorageKeys.js";
 import { getScopedStorageKey, getActiveBusinessId } from "../config/businessConfig.js";
 import { createDatabaseBackupRestoreRepository, createLocalStorageBackupRestoreRepository } from "./backupRestoreRepository.js";
 import { notifyBusinessDataChanged } from "./businessDataChanged.js";
+
+export const saleInvoicesStorageKey = transactionStorageKeys.sales;
+export const purchaseBillsStorageKey = transactionStorageKeys.purchases;
+export { CASH_ADJUSTMENTS_STORAGE_KEY, CHEQUE_STORAGE_KEY, LOAN_ACCOUNTS_STORAGE_KEY, inventoryItemsStorageKey, partiesStorageKey, SERVICE_REMINDER_RECORDS_KEY };
 
 export const BACKUP_LAST_CREATED_KEY = "usv:backupToComputer.lastCreated.v1";
 export const BACKUP_FORMAT = "usv-backup";
@@ -32,7 +37,7 @@ export const BACKUP_SOURCES = [
   { category: "Sales", key: "ledgerly:saleOrders.v1", shape: "array" },
   { category: "Sales", key: "ledgerly:deliveryChallans.v1", shape: "array" },
   { category: "Sales", key: "ledgerly:saleReturns.v1", shape: "array" },
-  { category: "Purchases", key: purchaseBillsStorageKey, shape: "array" },
+  { category: "Purchases", key: transactionStorageKeys.purchases, shape: "array" },
   { category: "Purchases", key: "ledgerly:purchaseOrders.v1", shape: "array" },
   { category: "Purchases", key: "ledgerly:paymentOuts.v1", shape: "array" },
   { category: "Purchases", key: "ledgerly:purchaseReturns.v1", shape: "array" },

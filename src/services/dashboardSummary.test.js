@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { calculateDashboardSummary, loadLocalDashboardSummary } from "./dashboardSummary.js";
 import { restoreBackupPayload } from "./backupToComputer.js";
 import { createLocalStorageBackupRestoreRepository } from "./backupRestoreRepository.js";
+import { clearMemoryCollections } from "./transactionRepository.js";
 
 test("empty saved collections correctly produce zero balances", () => {
   const summary = calculateDashboardSummary();
@@ -75,6 +76,7 @@ test("reads saved localStorage records, updates after a refresh, and does not ne
   globalThis.fetch = async () => assert.fail("local dashboard summary must not call the backend");
   assert.equal((await loadLocalDashboardSummary()).payable, 50);
   values.set("ledgerly:purchaseBills.v1", JSON.stringify([]));
+  clearMemoryCollections(); // Simulate a browser refresh before reading the changed persisted value.
   assert.equal((await loadLocalDashboardSummary()).payable, 0);
   values.set("ledgerly:saleInvoices.v1", "{broken");
   await assert.rejects(loadLocalDashboardSummary(), /Could not read ledgerly:saleInvoices\.v1/);
@@ -111,6 +113,7 @@ test("restored purchase records are reflected in the local dashboard summary", a
 });
 
 test("missing localStorage collections are treated as empty without writes", async () => {
+  clearMemoryCollections();
   globalThis.window = { localStorage: { getItem: () => null, setItem: () => assert.fail("summary must not write storage") } };
   const summary = await loadLocalDashboardSummary();
   assert.equal(summary.receivable, 0);

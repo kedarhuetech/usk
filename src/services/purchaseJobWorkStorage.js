@@ -93,9 +93,6 @@ export function savePurchaseJobWork(input) {
     window.localStorage.setItem(inventoryItemsStorageKey, JSON.stringify(nextInventory));
     window.localStorage.setItem(historyKey, JSON.stringify([...history, ...nextHistory]));
     if (!readList(purchaseJobWorkStorageKey).some((row) => row.id === record.id)) throw new Error("Job-work record could not be verified after saving.");
-    if (isDatabaseMode()) {
-      purchaseJobWorksDb.save(record).catch((err) => console.warn("[JobWork] MySQL sync notice:", err.message));
-    }
     notifyBusinessDataChanged();
     return record;
   } catch (error) {
@@ -105,6 +102,33 @@ export function savePurchaseJobWork(input) {
       catch (failure) { rollbackError ||= failure; }
     }
     if (rollbackError) throw new Error(`${error.message} Rollback was incomplete: ${rollbackError.message}`, { cause: error });
+    throw error;
+  }
+}
+
+/** Save the locally prepared job-work record to MySQL before reporting success. */
+export async function savePurchaseJobWorkToDatabase(input) {
+  const keys = [purchaseJobWorkStorageKey, inventoryItemsStorageKey, historyKey];
+  const before = Object.fromEntries(keys.map((key) => [key, window.localStorage.getItem(key)]));
+
+  try {
+    const record = savePurchaseJobWork(input);
+    if (isDatabaseMode()) await purchaseJobWorksDb.save(record);
+    return record;
+  } catch (error) {
+    let rollbackError = null;
+    for (const [key, value] of Object.entries(before)) {
+      try {
+        if (value === null) window.localStorage.removeItem(key);
+        else window.localStorage.setItem(key, value);
+      } catch (failure) {
+        rollbackError ||= failure;
+      }
+    }
+    notifyBusinessDataChanged();
+    if (rollbackError) {
+      throw new Error(`${error.message} Local rollback was incomplete: ${rollbackError.message}`, { cause: error });
+    }
     throw error;
   }
 }

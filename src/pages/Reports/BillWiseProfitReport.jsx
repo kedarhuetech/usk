@@ -329,8 +329,9 @@ export default function BillWiseProfitReport() {
 
     return calculatedInvoices.filter((row) => {
       // Date filter normalized
-      if (fromYmd && row.dateYmd && row.dateYmd < fromYmd) return false;
-      if (toYmd && row.dateYmd && row.dateYmd > toYmd) return false;
+      if ((fromYmd || toYmd) && !row.dateYmd) return false;
+      if (fromYmd && row.dateYmd < fromYmd) return false;
+      if (toYmd && row.dateYmd > toYmd) return false;
 
       // Party filter (supports normalized name and partyId)
       if (selectedParty !== "All Parties") {

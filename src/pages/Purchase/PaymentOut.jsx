@@ -21,9 +21,12 @@ import {
 import { toast, ConfirmModal } from "../../components/Common/Toast.jsx";
 import ReportPrintPreviewModal from "../../components/Common/ReportPrintPreviewModal";
 import { calculateInvoiceSettlement } from "../../services/partyBalances.js";
+import { formatYMD } from "../../utils/dateUtils.js";
 
 const money = (value) => value == null ? "Unavailable" : `₹ ${Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => formatYMD(new Date());
+const monthStart = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-01`;
+const monthEnd = (date) => formatYMD(new Date(date.getFullYear(), date.getMonth() + 1, 0));
 const formatDate = (value) => value ? new Date(`${value}T00:00:00`).toLocaleDateString("en-GB") : "—";
 const blankPayment = () => ({ id: crypto.randomUUID(), type: "Cash", amount: "", reference: "", chequeDate: "" });
 
@@ -287,8 +290,8 @@ export default function PaymentOut() {
   const [search, setSearch] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [preset, setPreset] = useState("This Month");
-  const [dateFrom, setDateFrom] = useState(() => { const date = new Date(); return new Date(date.getFullYear(), date.getMonth(), 1).toISOString().slice(0, 10); });
-  const [dateTo, setDateTo] = useState(() => { const date = new Date(); return new Date(date.getFullYear(), date.getMonth() + 1, 0).toISOString().slice(0, 10); });
+  const [dateFrom, setDateFrom] = useState(() => monthStart(new Date()));
+  const [dateTo, setDateTo] = useState(() => monthEnd(new Date()));
   const [firm, setFirm] = useState("All Firms");
   const [user, setUser] = useState("All Users");
   const [openMenu, setOpenMenu] = useState("");
@@ -501,8 +504,8 @@ export default function PaymentOut() {
   };
   const datePreset = (value) => {
     setPreset(value); const date = new Date();
-    if (value === "This Month") { setDateFrom(new Date(date.getFullYear(), date.getMonth(), 1).toISOString().slice(0, 10)); setDateTo(new Date(date.getFullYear(), date.getMonth() + 1, 0).toISOString().slice(0, 10)); }
-    else if (value === "This Quarter") { const month = Math.floor(date.getMonth() / 3) * 3; setDateFrom(new Date(date.getFullYear(), month, 1).toISOString().slice(0, 10)); setDateTo(new Date(date.getFullYear(), month + 3, 0).toISOString().slice(0, 10)); }
+    if (value === "This Month") { setDateFrom(monthStart(date)); setDateTo(monthEnd(date)); }
+    else if (value === "This Quarter") { const month = Math.floor(date.getMonth() / 3) * 3; setDateFrom(formatYMD(new Date(date.getFullYear(), month, 1))); setDateTo(formatYMD(new Date(date.getFullYear(), month + 3, 0))); }
     else if (value === "This Year") { setDateFrom(`${date.getFullYear()}-01-01`); setDateTo(`${date.getFullYear()}-12-31`); }
     else if (value === "All Time") { setDateFrom(""); setDateTo(""); }
   };

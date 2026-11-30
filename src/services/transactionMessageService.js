@@ -1,6 +1,7 @@
 // Formats and sends automated transaction messages via Meta WhatsApp Cloud API.
 import { getCompanyProfile } from "./companyProfileStorage.js";
 import { getAppSettings } from "./appSettingsStorage.js";
+import { apiRequest } from "./apiClient.js";
 
 export const TRANSACTION_TYPES_CONFIG = {
   sales: {
@@ -279,9 +280,8 @@ export async function sendMetaWhatsAppMessage({
   const waUrl = `https://wa.me/${formattedPhone}?text=${encodeURIComponent(message)}`;
 
   try {
-    const response = await fetch("/api/whatsapp-business/send", {
+    const result = await apiRequest("/whatsapp-business/send", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         recipientPhone: formattedPhone,
         message,
@@ -291,8 +291,7 @@ export async function sendMetaWhatsAppMessage({
       }),
     });
 
-    const result = await response.json().catch(() => ({}));
-    if (response.ok && result.success) {
+    if (result.success) {
       return {
         success: true,
         method: "meta_api",
