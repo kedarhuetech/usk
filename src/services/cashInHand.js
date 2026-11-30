@@ -3,10 +3,11 @@ import { getPurchaseBills } from "./purchaseBillsStorage.js";
 import { cashBankDb } from "./databaseRepository.js";
 import { isDatabaseMode } from "./dataStorageConfig.js";
 import { getScopedStorageKey } from "../config/businessConfig.js";
+import { CASH_ADJUSTMENTS_STORAGE_KEY } from "../constants/storageKeys.js";
 
 // Persistence is isolated here so this browser-local store can be replaced by
 // an API adapter later without changing the Cash in Hand page or calculations.
-export const CASH_ADJUSTMENTS_STORAGE_KEY = "ledgerly:cashAdjustments.v1";
+export { CASH_ADJUSTMENTS_STORAGE_KEY };
 const getCashAdjustmentsKey = () => getScopedStorageKey(CASH_ADJUSTMENTS_STORAGE_KEY);
 
 function paise(value) {

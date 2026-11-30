@@ -11,7 +11,7 @@ import { getInventoryItems } from "../../services/itemsStorage";
 import { getSaleInvoices } from "../../services/salesStorage";
 import { calculateSaleReturnRow, cancelSaleReturn, getSaleReturns, saveSaleReturn, saleReturnsStorageKey } from "../../services/saleReturnsStorage";
 import { writeTransactionCollection } from "../../services/transactionRepository.js";
-import { savePurchaseJobWork } from "../../services/purchaseJobWorkStorage";
+import { savePurchaseJobWorkToDatabase } from "../../services/purchaseJobWorkStorage";
 import { transactionsDb } from "../../services/databaseRepository.js";
 import { getAllLocalTransactions, transactionTypes } from "../../services/transactionRecordsStorage";
 import { ensureLocalTestData } from "../../services/localTransactionTestData";
@@ -338,12 +338,12 @@ function PurchaseJobWorkEditor({ initial, parties, items, onClose, onSave }) {
   const updateRow = (collection, id, patch) => setValue((current) => ({ ...current, [collection]: current[collection].map((row) => row.id === id ? { ...row, ...patch } : row) }));
   const addRow = (collection) => setValue((current) => ({ ...current, [collection]: [...current[collection], { id: crypto.randomUUID(), itemId: "", item: "", qty: "" }] }));
   const makeRows = (rows) => rows.map((row) => ({ ...row, id: row.id || crypto.randomUUID() }));
-  const submit = () => {
+  const submit = async () => {
     const party = parties.find((entry) => String(entry.id) === String(value.partyId));
     if (!party) { setError("Select an existing vendor/party."); return; }
     const draft = { ...value, party: party.partyName || party.name, sentRows: makeRows(value.sentRows), receivedRows: makeRows(value.receivedRows) };
     setSaving(true);
-    try { onSave(savePurchaseJobWork(draft)); }
+    try { await onSave(await savePurchaseJobWorkToDatabase(draft)); }
     catch (saveError) { setError(saveError.message); }
     finally { setSaving(false); }
   };

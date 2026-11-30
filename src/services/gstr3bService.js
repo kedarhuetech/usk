@@ -3,7 +3,7 @@ import { getSaleInvoices } from "./salesStorage.js";
 import { getPurchaseBills } from "./purchaseBillsStorage.js";
 import { getParties } from "./partiesStorage.js";
 import { getCompanyProfile } from "./companyProfileStorage.js";
-import { readTransactionCollection, transactionStorageKeys } from "./transactionRepository.js";
+import { readTransactionCollection, readTransactionValue, transactionStorageKeys } from "./transactionRepository.js";
 
 /**
  * Normalizes month/year string (e.g. "11/2026", "2026-11", "11-2026") to { year, month } numbers.
@@ -103,10 +103,8 @@ export function extractTaxRateNumber(rateStr) {
  * Reads local storage safely.
  */
 function readLocal(key) {
-  if (typeof window === "undefined" || !window.localStorage) return [];
   try {
-    const raw = window.localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : [];
+    return readTransactionValue(key, []);
   } catch {
     return [];
   }

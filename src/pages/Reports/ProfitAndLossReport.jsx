@@ -6,17 +6,15 @@ import { calculateSaleReturnRow } from "../../services/saleReturnsStorage";
 import { isDatabaseMode } from "../../services/dataStorageConfig";
 import { transactionsDb } from "../../services/databaseRepository";
 import { loadBusinessItems } from "../../services/businessRecords";
+import { readTransactionCollection } from "../../services/transactionRepository.js";
 import { buildUnifiedDocumentHtml, openPrintWindow } from "../../services/unifiedPrintService.js";
 
 /* ─── helpers ─────────────────────────────────────────────────────────────── */
 const readLocal = (...keys) => {
   for (const key of keys) {
     try {
-      const val = window.localStorage.getItem(key);
-      if (val) {
-        const parsed = JSON.parse(val);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
+      const parsed = readTransactionCollection(key);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
     } catch {}
   }
   return [];
@@ -72,7 +70,8 @@ function recordDate(row) {
 
 function inDateRange(row, fromYmd, toYmd) {
   const ymd = parseYMD(recordDate(row));
-  if (!ymd) return true;
+  // An undated/invalid record cannot be assigned to a bounded accounting period.
+  if (!ymd) return !fromYmd && !toYmd;
   if (fromYmd && ymd < fromYmd) return false;
   if (toYmd && ymd > toYmd) return false;
   return true;
@@ -183,6 +182,7 @@ export default function ProfitAndLossReport() {
 
   const [dbTransactions, setDbTransactions] = useState([]);
   const [dbItems, setDbItems] = useState([]);
+  const [databaseLoadError, setDatabaseLoadError] = useState("");
 
   // Auto-refresh when localStorage or business records change
   useEffect(() => {
@@ -190,12 +190,17 @@ export default function ProfitAndLossReport() {
     const fetchDb = async () => {
       try {
         const [txs, items] = await Promise.allSettled([
-          transactionsDb.listAll(),
+          transactionsDb.listAll({ throwOnError: isDatabaseMode() }),
           loadBusinessItems(),
         ]);
         if (mounted) {
-          if (txs.status === "fulfilled" && Array.isArray(txs.value)) setDbTransactions(txs.value);
-          if (items.status === "fulfilled" && Array.isArray(items.value)) setDbItems(items.value);
+          setDbTransactions(txs.status === "fulfilled" && Array.isArray(txs.value) ? txs.value : []);
+          setDbItems(items.status === "fulfilled" && Array.isArray(items.value) ? items.value : []);
+          const failures = [txs, items].filter((result) => result.status === "rejected");
+          setDatabaseLoadError(isDatabaseMode() && failures.length
+            ? "Could not load current report data from the database. Values are hidden to avoid showing stale totals."
+            : "");
+          setRefreshTrigger((prev) => prev + 1);
         }
       } catch (e) {
         console.warn("[P&L] Failed to fetch database records:", e);
@@ -217,19 +222,20 @@ export default function ProfitAndLossReport() {
 
   /* ── Compute Financials from Database / Real Local Storage ── */
   const data = useMemo(() => {
-    const rawSales = dbTransactions.length
+    const databaseMode = isDatabaseMode();
+    const rawSales = databaseMode || dbTransactions.length
       ? dbTransactions.filter((t) => (t.transactionType || t.transaction_type || t.type) === "sale")
       : readLocal("ledgerly:saleInvoices.v1");
-    const rawPurchases = dbTransactions.length
+    const rawPurchases = databaseMode || dbTransactions.length
       ? dbTransactions.filter((t) => (t.transactionType || t.transaction_type || t.type) === "purchase")
       : readLocal("ledgerly:purchaseBills.v1");
-    const rawSaleReturns = dbTransactions.length
+    const rawSaleReturns = databaseMode || dbTransactions.length
       ? dbTransactions.filter((t) => {
           const tp = (t.transactionType || t.transaction_type || t.type || "").toLowerCase();
           return tp === "credit_note" || tp === "credit note" || tp === "sale_return";
         })
       : readLocal("ledgerly:saleReturns.v1");
-    const rawPurchaseReturns = dbTransactions.length
+    const rawPurchaseReturns = databaseMode || dbTransactions.length
       ? dbTransactions.filter((t) => {
           const tp = (t.transactionType || t.transaction_type || t.type || "").toLowerCase();
           return tp === "debit_note" || tp === "debit note" || tp === "purchase_return";
@@ -238,16 +244,16 @@ export default function ProfitAndLossReport() {
           "ledgerly:purchaseReturns.v1",
           "ledgerly:purchaseReturnsDebitNotes.v1"
         );
-    const rawExpenses = dbTransactions.length
+    const rawExpenses = databaseMode || dbTransactions.length
       ? dbTransactions.filter((t) => (t.transactionType || t.transaction_type || t.type) === "expense")
       : readLocal("ledgerly:expenses.v1");
-    const rawPaymentIns = dbTransactions.length
+    const rawPaymentIns = databaseMode || dbTransactions.length
       ? dbTransactions.filter((t) => (t.transactionType || t.transaction_type || t.type) === "payment_in")
       : readLocal("ledgerly:paymentIns.v1");
-    const rawPaymentOuts = dbTransactions.length
+    const rawPaymentOuts = databaseMode || dbTransactions.length
       ? dbTransactions.filter((t) => (t.transactionType || t.transaction_type || t.type) === "payment_out")
       : readLocal("ledgerly:paymentOuts.v1");
-    const rawItems = dbItems.length
+    const rawItems = databaseMode || dbItems.length
       ? dbItems
       : readLocal("ledgerly:inventoryItems.v1", "ledgerly:items.v1");
 
@@ -263,12 +269,12 @@ export default function ProfitAndLossReport() {
 
     // Active sales (not cancelled)
     const activeSales = sales.filter(
-      (r) => (r.status || "").toLowerCase() !== "cancelled" && !r.cancelled
+      (r) => (r.status || "").toLowerCase() !== "cancelled" && !r.cancelled && !r.isCancelled
     );
     const saleTotal = activeSales.reduce((acc, r) => acc + recordAmount(r), 0);
 
     // Credit notes (sale returns)
-    const creditNote = saleReturns.filter((r) => !r.cancelled).reduce((acc, r) => acc + recordAmount(r), 0);
+    const creditNote = saleReturns.filter((r) => (r.status || "").toLowerCase() !== "cancelled" && !r.cancelled && !r.isCancelled).reduce((acc, r) => acc + recordAmount(r), 0);
 
     // Net Sale Revenue
     const netSaleRevenue = Math.max(0, saleTotal - creditNote);
@@ -280,12 +286,14 @@ export default function ProfitAndLossReport() {
 
     // Active purchases (not cancelled)
     const activePurchases = purchases.filter(
-      (r) => (r.status || "").toLowerCase() !== "cancelled" && !r.cancelled
+      (r) => (r.status || "").toLowerCase() !== "cancelled" && !r.cancelled && !r.isCancelled
     );
     const purchaseTotal = activePurchases.reduce((acc, r) => acc + recordAmount(r), 0);
 
     // Debit notes (purchase returns)
-    const debitNote = purchaseReturns.reduce((acc, r) => acc + recordAmount(r), 0);
+    const debitNote = purchaseReturns
+      .filter((r) => (r.status || "").toLowerCase() !== "cancelled" && !r.cancelled && !r.isCancelled)
+      .reduce((acc, r) => acc + recordAmount(r), 0);
 
     // Net Purchase
     const netPurchase = Math.max(0, purchaseTotal - debitNote);
@@ -331,7 +339,7 @@ export default function ProfitAndLossReport() {
     const totalIncomes = saleAccountsTotal + otherIncomesDirectTotal + otherIncomesIndirectTotal;
 
     // Taxes
-    const creditNoteTax = saleReturns.filter((r) => !r.cancelled).reduce((acc, record) => acc + (record.rows || []).reduce((sum, row) => sum + calculateSaleReturnRow(row).tax, 0), 0);
+    const creditNoteTax = saleReturns.filter((r) => (r.status || "").toLowerCase() !== "cancelled" && !r.cancelled && !r.isCancelled).reduce((acc, record) => acc + (record.rows || []).reduce((sum, row) => sum + calculateSaleReturnRow(row).tax, 0), 0);
     const gstPayable = activeSales.reduce((acc, r) => acc + recordTax(r), 0) - creditNoteTax;
     const tcsPayable = 0;
     const tdsPayable = 0;
@@ -356,9 +364,14 @@ export default function ProfitAndLossReport() {
             (rowName && String(it.itemName || it.name || "").trim().toLowerCase() === rowName)
         );
 
-        const unitCost = matchedItem
-          ? Number(matchedItem.purchasePrice || matchedItem.atPrice || 0) || 0
-          : Number(row.purchasePrice || 0) || 0;
+        // Prefer the transaction's recorded cost so later item-price edits do not
+        // rewrite historical profit; use today's item cost only for legacy rows.
+        const recordedCost = Number(row.purchasePrice ?? row.costPrice ?? row.atPrice);
+        const unitCost = Number.isFinite(recordedCost) && recordedCost > 0
+          ? recordedCost
+          : matchedItem
+            ? Number(matchedItem.purchasePrice || matchedItem.atPrice || 0) || 0
+            : 0;
         if (unitCost <= 0 && qty > 0) {
           missingCostCount += 1;
         }
@@ -633,6 +646,7 @@ export default function ProfitAndLossReport() {
 
       {/* ── Heading & View Switcher ── */}
       <div className="px-6 pt-5 pb-3">
+        {databaseLoadError && <div role="alert" className="mb-3 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">{databaseLoadError}</div>}
         <h2 className="text-sm font-bold tracking-wider text-[#263b57] uppercase">
           PROFIT AND LOSS REPORT
         </h2>

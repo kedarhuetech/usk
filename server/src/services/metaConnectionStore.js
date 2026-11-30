@@ -1,5 +1,8 @@
-// Implements the backend meta connection store service.
-let metaConnection = {
+// Keeps Meta credentials and selections isolated per authenticated business.
+import { getBusinessContextId } from "../utils/businessContext.js";
+
+function emptyConnection() {
+  return {
   connected: false,
   user: null,
   permissions: [],
@@ -19,7 +22,28 @@ let metaConnection = {
   },
   connectedAt: null,
   lastError: "",
-};
+  };
+}
+
+const metaConnections = new Map();
+const DEFAULT_CONTEXT = "__unscoped_test_context__";
+
+function resolveBusinessId(businessId) {
+  return String(businessId || getBusinessContextId() || DEFAULT_CONTEXT).trim();
+}
+
+function connectionFor(businessId) {
+  const id = resolveBusinessId(businessId);
+  if (!metaConnections.has(id)) metaConnections.set(id, emptyConnection());
+  return metaConnections.get(id);
+}
+
+function saveConnection(businessId, next) {
+  const id = resolveBusinessId(businessId);
+  const connection = { ...connectionFor(id), ...next };
+  metaConnections.set(id, connection);
+  return connection;
+}
 
 const REQUIRED_PUBLISH_PERMISSIONS = ["ads_management", "ads_read", "business_management", "pages_show_list", "pages_read_engagement"];
 const PAGE_ADVERTISE_TASKS = new Set(["ADVERTISE", "MANAGE", "CREATE_CONTENT", "MODERATE"]);
@@ -67,7 +91,7 @@ function pageAdvertisingAccess(page = null) {
 }
 
 // Builds meta readiness.
-export function buildMetaReadiness(connection = metaConnection) {
+export function buildMetaReadiness(connection = emptyConnection()) {
   const connected = Boolean(connection.connected);
   const assets = connection.assets || emptyAssets();
   const selection = connection.selection || emptySelection();
@@ -130,7 +154,8 @@ export function buildMetaReadiness(connection = metaConnection) {
 }
 
 // This helper handles connection logic.
-function publicConnection() {
+function publicConnection(businessId) {
+  const metaConnection = connectionFor(businessId);
   return {
     connected: metaConnection.connected,
     user: metaConnection.user,
@@ -144,31 +169,29 @@ function publicConnection() {
 }
 
 // Gets meta connection.
-export function getMetaConnection() {
-  return metaConnection;
+export function getMetaConnection(businessId) {
+  return connectionFor(businessId);
 }
 
 // Gets meta public connection.
-export function getMetaPublicConnection() {
-  return publicConnection();
+export function getMetaPublicConnection(businessId) {
+  return publicConnection(businessId);
 }
 
 // Sets meta connection.
-export function setMetaConnection(nextConnection) {
-  metaConnection = {
-    ...metaConnection,
+export function setMetaConnection(nextConnection, businessId) {
+  saveConnection(businessId, {
     ...nextConnection,
     connected: true,
     lastError: "",
     connectedAt: nextConnection.connectedAt || new Date().toISOString(),
-  };
-  return publicConnection();
+  });
+  return publicConnection(businessId);
 }
 
 // Sets meta connection error.
-export function setMetaConnectionError(message) {
-  metaConnection = {
-    ...metaConnection,
+export function setMetaConnectionError(message, businessId) {
+  saveConnection(businessId, {
     connected: false,
     user: null,
     permissions: [],
@@ -177,72 +200,61 @@ export function setMetaConnectionError(message) {
     selection: emptySelection(),
     connectedAt: null,
     lastError: message || "Meta connection failed",
-  };
-  return publicConnection();
+  });
+  return publicConnection(businessId);
 }
 
 // Updates meta assets.
-export function updateMetaAssets(assets) {
-  metaConnection = {
-    ...metaConnection,
+export function updateMetaAssets(assets, businessId) {
+  const metaConnection = connectionFor(businessId);
+  saveConnection(businessId, {
     assets: assets || metaConnection.assets,
-  };
-  return publicConnection();
+  });
+  return publicConnection(businessId);
 }
 
 // Updates meta connection snapshot.
-export function updateMetaConnectionSnapshot({ user, permissions, assets, selection } = {}) {
-  metaConnection = {
-    ...metaConnection,
+export function updateMetaConnectionSnapshot({ user, permissions, assets, selection } = {}, businessId) {
+  const metaConnection = connectionFor(businessId);
+  saveConnection(businessId, {
     connected: true,
     user: user || metaConnection.user,
     permissions: permissions || metaConnection.permissions,
     assets: assets || metaConnection.assets,
     selection: selection || metaConnection.selection,
     lastError: "",
-  };
-  return publicConnection();
+  });
+  return publicConnection(businessId);
 }
 
 // This helper handles meta reconnect required logic.
-export function markMetaReconnectRequired(message) {
-  metaConnection = {
-    ...metaConnection,
+export function markMetaReconnectRequired(message, businessId) {
+  saveConnection(businessId, {
     connected: false,
     user: null,
     permissions: [],
     token: null,
     connectedAt: null,
     lastError: message || "Meta token expired. Reconnect Meta to continue.",
-  };
-  return publicConnection();
+  });
+  return publicConnection(businessId);
 }
 
 // Saves meta selection.
-export function saveMetaSelection(selection = {}) {
-  metaConnection = {
-    ...metaConnection,
+export function saveMetaSelection(selection = {}, businessId) {
+  saveConnection(businessId, {
     selection: {
       businessId: selection.businessId || "",
       pageId: selection.pageId || "",
       instagramAccountId: selection.instagramAccountId || "",
       adAccountId: selection.adAccountId || "",
     },
-  };
-  return publicConnection();
+  });
+  return publicConnection(businessId);
 }
 
 // Disconnects meta connection.
-export function disconnectMetaConnection() {
-  metaConnection = {
-    connected: false,
-    user: null,
-    permissions: [],
-    token: null,
-    assets: emptyAssets(),
-    selection: emptySelection(),
-    connectedAt: null,
-    lastError: "",
-  };
-  return publicConnection();
+export function disconnectMetaConnection(businessId) {
+  metaConnections.set(resolveBusinessId(businessId), emptyConnection());
+  return publicConnection(businessId);
 }

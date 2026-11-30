@@ -2,13 +2,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { getBusinessContextId } from "../utils/businessContext.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const STORE_FILE = path.resolve(__dirname, "../../.whatsapp_connection_store.json");
 
 const REQUIRED_WHATSAPP_PERMISSIONS = ["whatsapp_business_management", "whatsapp_business_messaging"];
 
-let whatsappConnection = {
+function emptyConnection() {
+  return {
   connected: false,
   source: "",
   user: null,
@@ -30,26 +32,51 @@ let whatsappConnection = {
   connectedAt: null,
   lastError: "",
   lastTestResult: null,
-};
+  };
+}
+
+const whatsappConnections = new Map();
+const DEFAULT_CONTEXT = "__unscoped_test_context__";
+
+function resolveBusinessId(businessId) {
+  return String(businessId || getBusinessContextId() || DEFAULT_CONTEXT).trim();
+}
+
+function connectionFor(businessId) {
+  const id = resolveBusinessId(businessId);
+  if (!whatsappConnections.has(id)) loadStore(id);
+  if (!whatsappConnections.has(id)) whatsappConnections.set(id, emptyConnection());
+  return whatsappConnections.get(id);
+}
+
+function saveConnection(businessId, next) {
+  const id = resolveBusinessId(businessId);
+  const connection = { ...connectionFor(id), ...next };
+  whatsappConnections.set(id, connection);
+  persistStore();
+  return connection;
+}
 
 function persistStore() {
   try {
-    fs.writeFileSync(STORE_FILE, JSON.stringify(whatsappConnection, null, 2), "utf8");
+    fs.writeFileSync(STORE_FILE, JSON.stringify({ version: 2, connections: Object.fromEntries(whatsappConnections) }, null, 2), "utf8");
   } catch {}
 }
 
-function loadStore() {
+function loadStore(businessId) {
   try {
     if (fs.existsSync(STORE_FILE)) {
       const data = JSON.parse(fs.readFileSync(STORE_FILE, "utf8"));
-      if (data && typeof data === "object" && data.connected) {
-        whatsappConnection = data;
+      const id = resolveBusinessId(businessId);
+      if (data?.connections && typeof data.connections === "object") {
+        const saved = data.connections[id];
+        if (saved && typeof saved === "object") whatsappConnections.set(id, saved);
+      } else if (data?.businessId === id && data.connected) {
+        whatsappConnections.set(id, data);
       }
     }
   } catch {}
 }
-
-loadStore();
 
 // This helper handles assets logic.
 function emptyAssets() {
@@ -92,7 +119,7 @@ function findById(records = [], id = "") {
 }
 
 // Builds whats app readiness.
-export function buildWhatsAppReadiness(connection = whatsappConnection) {
+export function buildWhatsAppReadiness(connection = emptyConnection()) {
   const connected = Boolean(connection.connected);
   const assets = connection.assets || emptyAssets();
   const selection = connection.selection || emptySelection();
@@ -147,7 +174,8 @@ export function buildWhatsAppReadiness(connection = whatsappConnection) {
 }
 
 // This helper handles connection logic.
-function publicConnection() {
+function publicConnection(businessId) {
+  const whatsappConnection = connectionFor(businessId);
   const assets = whatsappConnection.assets || emptyAssets();
   const selection = whatsappConnection.selection || emptySelection();
   const firstApproved = (assets.templates || []).find((t) => t.status === "APPROVED");
@@ -178,39 +206,31 @@ function publicConnection() {
 }
 
 // Gets whats app connection.
-export function getWhatsAppConnection() {
-  if (!whatsappConnection.connected) {
-    loadStore();
-  }
-  return whatsappConnection;
+export function getWhatsAppConnection(businessId) {
+  return connectionFor(businessId);
 }
 
 // Gets whats app public connection.
-export function getWhatsAppPublicConnection() {
-  if (!whatsappConnection.connected) {
-    loadStore();
-  }
-  return publicConnection();
+export function getWhatsAppPublicConnection(businessId) {
+  return publicConnection(businessId);
 }
 
 // Sets whats app connection.
-export function setWhatsAppConnection(nextConnection) {
-  whatsappConnection = {
-    ...whatsappConnection,
+export function setWhatsAppConnection(nextConnection, businessId) {
+  const current = connectionFor(businessId);
+  saveConnection(businessId, {
     ...nextConnection,
     connected: true,
-    source: nextConnection.source || whatsappConnection.source || "oauth",
+    source: nextConnection.source || current.source || "oauth",
     lastError: "",
     connectedAt: nextConnection.connectedAt || new Date().toISOString(),
-  };
-  persistStore();
-  return publicConnection();
+  });
+  return publicConnection(businessId);
 }
 
 // Sets whats app connection error.
-export function setWhatsAppConnectionError(message) {
-  whatsappConnection = {
-    ...whatsappConnection,
+export function setWhatsAppConnectionError(message, businessId) {
+  saveConnection(businessId, {
     connected: false,
     source: "",
     user: null,
@@ -221,81 +241,63 @@ export function setWhatsAppConnectionError(message) {
     connectedAt: null,
     lastError: message || "WhatsApp connection failed",
     lastTestResult: null,
-  };
-  persistStore();
-  return publicConnection();
+  });
+  return publicConnection(businessId);
 }
 
 // Updates whats app connection snapshot.
-export function updateWhatsAppConnectionSnapshot({ user, permissions, assets, selection } = {}) {
-  whatsappConnection = {
-    ...whatsappConnection,
+export function updateWhatsAppConnectionSnapshot({ user, permissions, assets, selection } = {}, businessId) {
+  const whatsappConnection = connectionFor(businessId);
+  saveConnection(businessId, {
     connected: true,
     user: user || whatsappConnection.user,
     permissions: permissions || whatsappConnection.permissions,
     assets: assets || whatsappConnection.assets,
     selection: selection || whatsappConnection.selection,
     lastError: "",
-  };
-  persistStore();
-  return publicConnection();
+  });
+  return publicConnection(businessId);
 }
 
 // This helper handles whats app reconnect required logic.
-export function markWhatsAppReconnectRequired(message) {
-  whatsappConnection = {
-    ...whatsappConnection,
+export function markWhatsAppReconnectRequired(message, businessId) {
+  const current = connectionFor(businessId);
+  saveConnection(businessId, {
     connected: false,
-    source: whatsappConnection.source,
+    source: current.source,
     user: null,
     permissions: [],
     token: null,
     connectedAt: null,
     lastError: message || "WhatsApp token expired. Reconnect WhatsApp Business to continue.",
-  };
-  persistStore();
-  return publicConnection();
+  });
+  return publicConnection(businessId);
 }
 
 // Saves whats app selection.
-export function saveWhatsAppSelection(selection = {}) {
-  whatsappConnection = {
-    ...whatsappConnection,
+export function saveWhatsAppSelection(selection = {}, businessId) {
+  saveConnection(businessId, {
     selection: {
       businessId: selection.businessId || "",
       wabaId: selection.wabaId || "",
       phoneNumberId: selection.phoneNumberId || "",
       templateId: selection.templateId || "",
     },
-  };
-  persistStore();
-  return publicConnection();
+  });
+  return publicConnection(businessId);
 }
 
 // Saves whats app test result.
-export function saveWhatsAppTestResult(result) {
-  whatsappConnection = {
-    ...whatsappConnection,
+export function saveWhatsAppTestResult(result, businessId) {
+  saveConnection(businessId, {
     lastTestResult: result || null,
-  };
-  persistStore();
-  return publicConnection();
+  });
+  return publicConnection(businessId);
 }
 
 // Disconnects whats app connection.
-export function disconnectWhatsAppConnection() {
-  whatsappConnection = {
-    connected: false,
-    source: "",
-    user: null,
-    permissions: [],
-    token: null,
-    assets: emptyAssets(),
-    selection: emptySelection(),
-    connectedAt: null,
-    lastError: "",
-    lastTestResult: null,
-  };
+export function disconnectWhatsAppConnection(businessId) {
+  whatsappConnections.set(resolveBusinessId(businessId), emptyConnection());
   persistStore();
-  return publicConnection();
+  return publicConnection(businessId);
 }

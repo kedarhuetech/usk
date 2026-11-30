@@ -14,6 +14,7 @@ import {
   formatDateDMY,
   getPresetDateRange,
   normalizeExpense,
+  resolveExpenseAmount,
   filterExpenses,
   calculateExpenseMetrics,
 } from "../../utils/expenseCalculations.js";
@@ -76,6 +77,23 @@ test("1. Expense records appear correctly in the report", () => {
   assert.equal(expenses[0].status, "Paid");
   assert.equal(expenses[0].paymentMode, "Bank Transfer");
   assert.equal(expenses[0].description, "Freight courier for finished goods");
+});
+
+test("zero saved expense total falls back to the amount in its API item rows", () => {
+  setupInMemoryStorage();
+  const expense = normalizeExpense({
+    id: "exp-zero-header",
+    amount: 0,
+    totalAmount: 0,
+    status: "Paid",
+    items: [{ itemName: "Rent", quantity: 1, unit_price: 4543345 }],
+  });
+
+  assert.equal(expense.amount, 4543345);
+  assert.equal(expense.paid, 4543345);
+  assert.equal(expense.balance, 0);
+  assert.equal(resolveExpenseAmount({ amount: 120, rows: [{ qty: 1, price: 1000 }] }), 120);
+  assert.equal(resolveExpenseAmount({ amount: 0, total_amount: 4543345 }), 4543345);
 });
 
 test("2. Actual existing expense categories appear in filters and summaries", () => {

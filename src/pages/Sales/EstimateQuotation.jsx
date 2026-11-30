@@ -251,11 +251,15 @@ export default function EstimateQuotation() {
       message: `Delete quotation ${estimate.number}?`,
       confirmText: "Delete",
       confirmColor: "red",
-      onConfirm: () => {
-        setConfirmModal((prev) => ({ ...prev, isOpen: false }));
-        saveEstimates(estimates.filter((item) => item.id !== estimate.id));
-        transactionsDb.remove(estimate.id).catch(() => {});
-        toast.success(`Quotation ${estimate.number} deleted.`);
+      onConfirm: async () => {
+        try {
+          await transactionsDb.remove(estimate.id);
+          saveEstimates(estimates.filter((item) => item.id !== estimate.id));
+          setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+          toast.success(`Quotation ${estimate.number} deleted.`);
+        } catch (error) {
+          toast.error(error.message || `Could not delete quotation ${estimate.number}.`);
+        }
       },
     });
     setActionMenu("");
@@ -285,7 +289,7 @@ export default function EstimateQuotation() {
     setActionMenu(key);
   };
 
-  const convertEstimate = (estimate, destination) => {
+  const convertEstimate = async (estimate, destination) => {
     setActionMenu("");
     if (destination === "Sale") {
       navigate("/sales/sale-invoices/new", { state: { from: pathname, quotationConversion: estimate } });
@@ -296,7 +300,14 @@ export default function EstimateQuotation() {
       return;
     }
     const status = `Converted to ${destination}`;
-    saveEstimates(estimates.map((item) => item.id === estimate.id ? { ...item, status, convertedAt: new Date().toISOString(), conversionType: destination } : item));
+    const updated = { ...estimate, status, convertedAt: new Date().toISOString(), conversionType: destination };
+    try {
+      await transactionsDb.save({ ...updated, transactionType: "estimate", type: "estimate", documentNumber: updated.number, transactionDate: updated.date, partyName: updated.customer, totalAmount: Number(updated.amount || 0), terms: updated.terms || "", notes: updated.description || "", description: updated.description || "" });
+      saveEstimates(estimates.map((item) => item.id === estimate.id ? updated : item));
+      toast.success(`Quotation converted to ${destination}.`);
+    } catch (error) {
+      toast.error(error.message || "Could not save quotation conversion.");
+    }
   };
 
   const openEstimateDocument = (estimate, printNow = false) => {

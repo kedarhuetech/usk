@@ -34,6 +34,21 @@ export function getActiveBusinessId() {
   return rawId || DEFAULT_BUSINESS_ID;
 }
 
+// Legacy unscoped cache keys are only safe before a business session exists.
+// Once a business is authenticated, callers must use its scoped cache key.
+export function hasAuthenticatedBusinessContext() {
+  if (typeof window === "undefined" || !window.localStorage) return false;
+  const authBiz = window.localStorage.getItem("usk_auth_business_id");
+  if (authBiz && authBiz !== "local-development") return true;
+  try {
+    const userRaw = window.localStorage.getItem("usk_auth_user");
+    const user = userRaw ? JSON.parse(userRaw) : null;
+    return Boolean(user?.businessId && user.businessId !== "local-development");
+  } catch {
+    return false;
+  }
+}
+
 export function getActiveBusinessName() {
   if (typeof window !== "undefined" && window.localStorage) {
     try {

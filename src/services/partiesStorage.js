@@ -2,8 +2,9 @@ import { notifyBusinessDataChanged } from "./businessDataChanged.js";
 import { partiesDb } from "./databaseRepository.js";
 import { isDatabaseMode } from "./dataStorageConfig.js";
 import { getScopedStorageKey } from "../config/businessConfig.js";
+import { PARTIES_STORAGE_KEY } from "../constants/storageKeys.js";
 
-export const PARTIES_KEY = "ledgerly:parties.v1";
+export const PARTIES_KEY = PARTIES_STORAGE_KEY;
 export const partiesStorageKey = PARTIES_KEY;
 export function getPartiesStorageKey() {
   return getScopedStorageKey(PARTIES_KEY);

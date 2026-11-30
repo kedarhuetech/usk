@@ -7,11 +7,12 @@ import { getInventoryItems } from "../../services/itemsStorage";
 import { isDatabaseMode } from "../../services/dataStorageConfig";
 import { transactionsDb } from "../../services/databaseRepository";
 import { loadBusinessItems } from "../../services/businessRecords";
+import { readTransactionCollection } from "../../services/transactionRepository.js";
 
 function readLocal(...keys) {
   for (const key of keys) {
     try {
-      const val = JSON.parse(window.localStorage.getItem(key) || "[]");
+      const val = readTransactionCollection(key);
       if (Array.isArray(val) && val.length > 0) return val;
     } catch {}
   }
@@ -55,22 +56,27 @@ export default function ItemWiseProfitAndLoss() {
 
   const [dbTransactions, setDbTransactions] = useState([]);
   const [dbItems, setDbItems] = useState([]);
+  const [databaseLoadError, setDatabaseLoadError] = useState(() => isDatabaseMode() ? "Loading current report data from the database…" : "");
 
   useEffect(() => {
     let mounted = true;
     const fetchDb = async () => {
       if (isDatabaseMode()) {
         try {
-          const [txs, items] = await Promise.all([
-            transactionsDb.listAll(),
+          const [txs, items] = await Promise.allSettled([
+            transactionsDb.listAll({ throwOnError: true }),
             loadBusinessItems(),
           ]);
           if (mounted) {
-            if (Array.isArray(txs)) setDbTransactions(txs);
-            if (Array.isArray(items)) setDbItems(items);
+            setDbTransactions(txs.status === "fulfilled" && Array.isArray(txs.value) ? txs.value : []);
+            setDbItems(items.status === "fulfilled" && Array.isArray(items.value) ? items.value : []);
+            const failed = txs.status === "rejected" || items.status === "rejected";
+            setDatabaseLoadError(failed ? "Could not load current report data from the database. Cached values are hidden." : "");
+            setRefreshTrigger((value) => value + 1);
           }
         } catch (e) {
           console.warn("[ItemWise P&L] Failed to fetch database records:", e);
+          if (mounted) setDatabaseLoadError("Could not load current report data from the database. Cached values are hidden.");
         }
       }
     };
@@ -89,43 +95,47 @@ export default function ItemWiseProfitAndLoss() {
   }, []);
 
   const inventoryItems = useMemo(() => {
-    if (isDatabaseMode() && dbItems.length) return dbItems;
+    if (isDatabaseMode()) return databaseLoadError ? [] : dbItems;
     try { return getInventoryItems() || []; } catch { return []; }
-  }, [dbItems, refreshTrigger]);
+  }, [dbItems, refreshTrigger, databaseLoadError]);
 
   const sales = useMemo(() => {
-    if (isDatabaseMode() && dbTransactions.length) {
+    if (isDatabaseMode()) {
+      if (databaseLoadError) return [];
       return dbTransactions.filter((t) => (t.transactionType || t.transaction_type || t.type) === "sale");
     }
     return readLocal("ledgerly:saleInvoices.v1");
-  }, [dbTransactions, refreshTrigger]);
+  }, [dbTransactions, refreshTrigger, databaseLoadError]);
 
   const purchases = useMemo(() => {
-    if (isDatabaseMode() && dbTransactions.length) {
+    if (isDatabaseMode()) {
+      if (databaseLoadError) return [];
       return dbTransactions.filter((t) => (t.transactionType || t.transaction_type || t.type) === "purchase");
     }
     return readLocal("ledgerly:purchaseBills.v1");
-  }, [dbTransactions, refreshTrigger]);
+  }, [dbTransactions, refreshTrigger, databaseLoadError]);
 
   const saleReturns = useMemo(() => {
-    if (isDatabaseMode() && dbTransactions.length) {
+    if (isDatabaseMode()) {
+      if (databaseLoadError) return [];
       return dbTransactions.filter((t) => {
         const tp = (t.transactionType || t.transaction_type || t.type || "").toLowerCase();
         return tp === "credit_note" || tp === "credit note" || tp === "sale_return";
       });
     }
     return readLocal("ledgerly:saleReturns.v1");
-  }, [dbTransactions, refreshTrigger]);
+  }, [dbTransactions, refreshTrigger, databaseLoadError]);
 
   const purchaseReturns = useMemo(() => {
-    if (isDatabaseMode() && dbTransactions.length) {
+    if (isDatabaseMode()) {
+      if (databaseLoadError) return [];
       return dbTransactions.filter((t) => {
         const tp = (t.transactionType || t.transaction_type || t.type || "").toLowerCase();
         return tp === "debit_note" || tp === "debit note" || tp === "purchase_return";
       });
     }
     return readLocal("ledgerly:purchaseReturns.v1", "ledgerly:purchaseReturnsDebitNotes.v1");
-  }, [dbTransactions, refreshTrigger]);
+  }, [dbTransactions, refreshTrigger, databaseLoadError]);
 
   /* ── Compute per-item financials ── */
   const rows = useMemo(() => {
@@ -152,8 +162,9 @@ export default function ItemWiseProfitAndLoss() {
     sales.forEach((s) => {
       if (s.cancelled || s.status === "Cancelled") return;
       const dateYmd = parseYMD(s.form?.invoiceDate || s.invoiceDate || s.date || s.createdAt);
-      if (from && dateYmd && dateYmd < from) return;
-      if (to && dateYmd && dateYmd > to) return;
+      if ((from || to) && !dateYmd) return;
+      if (from && dateYmd < from) return;
+      if (to && dateYmd > to) return;
       (s.rows || []).forEach((r) => {
         const name = (r.item || "").trim();
         if (!name) return;
@@ -176,8 +187,9 @@ export default function ItemWiseProfitAndLoss() {
     // Sale Returns → crNoteAmt
     saleReturns.forEach((sr) => {
       const dateYmd = parseYMD(sr.form?.invoiceDate || sr.date || sr.createdAt);
-      if (from && dateYmd && dateYmd < from) return;
-      if (to && dateYmd && dateYmd > to) return;
+      if ((from || to) && !dateYmd) return;
+      if (from && dateYmd < from) return;
+      if (to && dateYmd > to) return;
       (sr.rows || []).forEach((r) => {
         const name = (r.item || "").trim();
         if (!name) return;
@@ -193,8 +205,9 @@ export default function ItemWiseProfitAndLoss() {
     purchases.forEach((p) => {
       if (p.cancelled || p.status === "Cancelled") return;
       const dateYmd = parseYMD(p.form?.billDate || p.form?.invoiceDate || p.billDate || p.date || p.createdAt);
-      if (from && dateYmd && dateYmd < from) return;
-      if (to && dateYmd && dateYmd > to) return;
+      if ((from || to) && !dateYmd) return;
+      if (from && dateYmd < from) return;
+      if (to && dateYmd > to) return;
       (p.rows || []).forEach((r) => {
         const name = (r.item || "").trim();
         if (!name) return;
@@ -211,8 +224,9 @@ export default function ItemWiseProfitAndLoss() {
     // Purchase Returns → drNoteAmt
     purchaseReturns.forEach((pr) => {
       const dateYmd = parseYMD(pr.date || pr.createdAt);
-      if (from && dateYmd && dateYmd < from) return;
-      if (to && dateYmd && dateYmd > to) return;
+      if ((from || to) && !dateYmd) return;
+      if (from && dateYmd < from) return;
+      if (to && dateYmd > to) return;
       (pr.rows || []).forEach((r) => {
         const name = (r.item || "").trim();
         if (!name) return;
@@ -238,8 +252,9 @@ export default function ItemWiseProfitAndLoss() {
     sales.forEach((s) => {
       if (s.cancelled || s.status === "Cancelled") return;
       const dateYmd = parseYMD(s.form?.invoiceDate || s.invoiceDate || s.date || s.createdAt);
-      if (from && dateYmd && dateYmd < from) return;
-      if (to && dateYmd && dateYmd > to) return;
+      if ((from || to) && !dateYmd) return;
+      if (from && dateYmd < from) return;
+      if (to && dateYmd > to) return;
       (s.rows || []).forEach((r) => {
         const key = (r.item || "").trim().toLowerCase();
         if (!key) return;
@@ -250,8 +265,9 @@ export default function ItemWiseProfitAndLoss() {
     saleReturns.forEach((sr) => {
       if (sr.cancelled || sr.status === "Cancelled") return;
       const dateYmd = parseYMD(sr.form?.invoiceDate || sr.date || sr.createdAt);
-      if (from && dateYmd && dateYmd < from) return;
-      if (to && dateYmd && dateYmd > to) return;
+      if ((from || to) && !dateYmd) return;
+      if (from && dateYmd < from) return;
+      if (to && dateYmd > to) return;
       (sr.rows || []).forEach((r) => {
         const key = (r.item || "").trim().toLowerCase();
         if (!key) return;
@@ -262,8 +278,9 @@ export default function ItemWiseProfitAndLoss() {
     purchases.forEach((p) => {
       if (p.cancelled || p.status === "Cancelled") return;
       const dateYmd = parseYMD(p.form?.billDate || p.form?.invoiceDate || p.date || p.createdAt);
-      if (from && dateYmd && dateYmd < from) return;
-      if (to && dateYmd && dateYmd > to) return;
+      if ((from || to) && !dateYmd) return;
+      if (from && dateYmd < from) return;
+      if (to && dateYmd > to) return;
       (p.rows || []).forEach((r) => {
         const key = (r.item || "").trim().toLowerCase();
         if (!key) return;
@@ -274,8 +291,9 @@ export default function ItemWiseProfitAndLoss() {
     purchaseReturns.forEach((pr) => {
       if (pr.cancelled || pr.status === "Cancelled") return;
       const dateYmd = parseYMD(pr.date || pr.createdAt);
-      if (from && dateYmd && dateYmd < from) return;
-      if (to && dateYmd && dateYmd > to) return;
+      if ((from || to) && !dateYmd) return;
+      if (from && dateYmd < from) return;
+      if (to && dateYmd > to) return;
       (pr.rows || []).forEach((r) => {
         const key = (r.item || "").trim().toLowerCase();
         if (!key) return;
@@ -379,6 +397,7 @@ export default function ItemWiseProfitAndLoss() {
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-white text-slate-800 text-xs">
+      {databaseLoadError && <div role="alert" className="mx-4 mt-3 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">{databaseLoadError}</div>}
       {/* ── Top Bar ── */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3">
         <div className="flex flex-wrap items-center gap-3">

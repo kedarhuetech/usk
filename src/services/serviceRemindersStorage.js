@@ -7,10 +7,13 @@ import { getAppSettings, saveAppSettings, saveAppSettingsAuthoritative } from ".
 import { serviceRemindersDb } from "./databaseRepository.js";
 import { isDatabaseMode } from "./dataStorageConfig.js";
 import { getScopedStorageKey } from "../config/businessConfig.js";
+import {
+  SERVICE_REMINDER_SETTINGS_KEY,
+  SERVICE_REMINDER_RECORDS_KEY,
+  SERVICE_REMINDERS_CHANGED_EVENT,
+} from "../constants/serviceReminderStorageKeys.js";
 
-export const SERVICE_REMINDER_SETTINGS_KEY = "ledgerly:serviceReminderSettings.v1";
-export const SERVICE_REMINDER_RECORDS_KEY = "ledgerly:serviceReminderRecords.v1";
-export const SERVICE_REMINDERS_CHANGED_EVENT = "ledgerly:service-reminders-changed";
+export { SERVICE_REMINDER_SETTINGS_KEY, SERVICE_REMINDER_RECORDS_KEY, SERVICE_REMINDERS_CHANGED_EVENT };
 
 export const DEFAULT_SERVICE_REMINDER_SETTINGS = Object.freeze({
   enabled: true, // User requested: "Enable Service Due Date Reminders: Enabled"

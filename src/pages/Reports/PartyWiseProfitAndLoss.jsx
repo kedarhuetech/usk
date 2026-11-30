@@ -21,6 +21,7 @@ import { getPurchaseBills } from "../../services/purchaseBillsStorage.js";
 import { isDatabaseMode } from "../../services/dataStorageConfig.js";
 import { transactionsDb } from "../../services/databaseRepository.js";
 import { loadBusinessParties, loadBusinessItems } from "../../services/businessRecords.js";
+import { readTransactionCollection } from "../../services/transactionRepository.js";
 import {
   calculatePartyWiseProfit,
   formatPercentage,
@@ -50,11 +51,8 @@ function safeReadLocal(...keys) {
   if (typeof window === "undefined" || !window.localStorage) return [];
   for (const key of keys) {
     try {
-      const raw = window.localStorage.getItem(key);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
+      const parsed = readTransactionCollection(key);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
     } catch {}
   }
   return [];

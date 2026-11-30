@@ -1,14 +1,45 @@
 import { calculateRow, toNumber } from "../utils/saleInvoice.js";
-import { getInventoryItems, applyBatchRowsToInventory, inventoryItemsStorageKey } from "./itemsStorage.js";
+import { applyBatchRowsToInventory, inventoryItemsStorageKey } from "./itemsStorage.js";
 import { notifyBusinessDataChanged } from "./businessDataChanged.js";
 import { batchMovementStorageKey, moveBatchRows, reverseBatchMovement } from "./batchInventoryService.js";
 import { getAppSettings } from "./appSettingsStorage.js";
 import { readTransactionCollection, writeTransactionCollection } from "./transactionRepository.js";
+import { getScopedStorageKey, hasAuthenticatedBusinessContext } from "../config/businessConfig.js";
 
 export const saleReturnsStorageKey = "ledgerly:saleReturns.v1";
 const inventoryHistoryKey = "ledgerly:inventoryAdjustments.v1";
 const invoicesKey = "ledgerly:saleInvoices.v1";
 const paymentsOutKey = "ledgerly:paymentOuts.v1";
+
+// Transaction collections use business-scoped cache keys after sign-in. Keep
+// raw-key compatibility only for unauthenticated local/test mode.
+function localKey(key) {
+  return hasAuthenticatedBusinessContext() ? getScopedStorageKey(key) : key;
+}
+
+function readLocalValue(key) {
+  return window.localStorage.getItem(localKey(key));
+}
+
+function writeLocalValue(key, value) {
+  const transactionKeys = [saleReturnsStorageKey, invoicesKey, paymentsOutKey, inventoryHistoryKey];
+  if (transactionKeys.includes(key)) {
+    const records = JSON.parse(value);
+    if (!Array.isArray(records)) throw new Error(`Saved ${key} data must be a list.`);
+    writeTransactionCollection(key, records);
+    return;
+  }
+  window.localStorage.setItem(localKey(key), value);
+}
+
+function removeLocalValue(key) {
+  const transactionKeys = [saleReturnsStorageKey, invoicesKey, paymentsOutKey, inventoryHistoryKey];
+  if (transactionKeys.includes(key)) {
+    writeTransactionCollection(key, []);
+    return;
+  }
+  window.localStorage.removeItem(localKey(key));
+}
 
 function returnSummaryForInvoice(invoiceId, records) {
   const active = records.filter((record) => String(record.invoiceId) === String(invoiceId) && !record.cancelled);
@@ -42,7 +73,7 @@ function readList(key) {
   const scoped = readTransactionCollection(key);
   if (scoped.length > 0) return scoped;
   if (typeof window !== "undefined" && window.localStorage) {
-    const raw = window.localStorage.getItem(key);
+    const raw = readLocalValue(key);
     if (raw != null) {
       const value = JSON.parse(raw);
       if (!Array.isArray(value)) throw new Error(`Saved ${key} data is invalid.`);
@@ -74,7 +105,7 @@ export function calculateSaleReturnRow(row) {
 export function saveSaleReturn(input) {
   if (!window.localStorage) throw new Error("Browser storage is unavailable.");
   const keys = [saleReturnsStorageKey, invoicesKey, inventoryItemsStorageKey, inventoryHistoryKey, paymentsOutKey, batchMovementStorageKey];
-  const before = Object.fromEntries(keys.map((key) => [key, window.localStorage.getItem(key)]));
+  const before = Object.fromEntries(keys.map((key) => [key, readLocalValue(key)]));
   try {
     const records = readList(saleReturnsStorageKey);
     const invoices = readList(invoicesKey).length ? readList(invoicesKey) : readTransactionCollection(invoicesKey);
@@ -92,7 +123,7 @@ export function saveSaleReturn(input) {
     if (!original && input.invoice) {
       original = input.invoice;
       invoices.push(original);
-      window.localStorage.setItem(invoicesKey, JSON.stringify(invoices));
+      writeLocalValue(invoicesKey, JSON.stringify(invoices));
     }
     if (input.type === "Credit Note" && !original) throw new Error("A Credit Note must be linked to a saved sales invoice.");
     if (original) {
@@ -204,7 +235,7 @@ export function saveSaleReturn(input) {
           historyEntries.push({ id: crypto.randomUUID(), itemId: item.id, itemName: item.itemName || item.name, type: "Sales Return", direction: delta > 0 ? "add" : "reduce", quantity: Math.abs(delta), note: `${delta > 0 ? "Credit Note" : "Credit Note edit"} ${saved.number}`, reference: saved.number, returnId: saved.id, createdAt: new Date().toISOString() });
           return { ...item, openingQuantity: quantity, stock: quantity, updatedAt: new Date().toISOString() };
         });
-        window.localStorage.setItem(inventoryItemsStorageKey, JSON.stringify(nextInventory));
+        writeLocalValue(inventoryItemsStorageKey, JSON.stringify(nextInventory));
       }
 
       if (oldBatchRows.length) {
@@ -219,17 +250,17 @@ export function saveSaleReturn(input) {
         saved.batchStockAdjustedAt = new Date().toISOString();
       }
     }
-    window.localStorage.setItem(saleReturnsStorageKey, JSON.stringify(nextRecords));
-    if (original) window.localStorage.setItem(invoicesKey, JSON.stringify(nextInvoices));
-    if (toNumber(saved.received) > 0 || existingRefund) window.localStorage.setItem(paymentsOutKey, JSON.stringify(paymentOuts));
-    if (historyEntries.length) window.localStorage.setItem(inventoryHistoryKey, JSON.stringify([...history, ...historyEntries]));
+    writeLocalValue(saleReturnsStorageKey, JSON.stringify(nextRecords));
+    if (original) writeLocalValue(invoicesKey, JSON.stringify(nextInvoices));
+    if (toNumber(saved.received) > 0 || existingRefund) writeLocalValue(paymentsOutKey, JSON.stringify(paymentOuts));
+    if (historyEntries.length) writeLocalValue(inventoryHistoryKey, JSON.stringify([...history, ...historyEntries]));
     if (!readList(saleReturnsStorageKey).some((record) => record.id === saved.id)) throw new Error("Credit Note could not be verified after saving.");
     notifyBusinessDataChanged();
     return saved;
   } catch (error) {
     let rollbackError = null;
     for (const [key, value] of Object.entries(before)) {
-      try { if (value === null) window.localStorage.removeItem(key); else window.localStorage.setItem(key, value); }
+      try { if (value === null) removeLocalValue(key); else writeLocalValue(key, value); }
       catch (failure) { rollbackError ||= failure; }
     }
     if (rollbackError) throw new Error(`${error.message} Storage rollback was incomplete: ${rollbackError.message}`, { cause: error });
@@ -239,7 +270,7 @@ export function saveSaleReturn(input) {
 
 export function cancelSaleReturn(returnId) {
   const keys = [saleReturnsStorageKey, invoicesKey, inventoryItemsStorageKey, inventoryHistoryKey, batchMovementStorageKey];
-  const before = Object.fromEntries(keys.map((key) => [key, window.localStorage.getItem(key)]));
+  const before = Object.fromEntries(keys.map((key) => [key, readLocalValue(key)]));
   try {
     const records = readList(saleReturnsStorageKey);
     const invoices = readList(invoicesKey);
@@ -271,27 +302,27 @@ export function cancelSaleReturn(returnId) {
     });
     const cancelled = { ...record, cancelled: true, status: "Cancelled", cancelledAt: new Date().toISOString() };
     const nextRecords = records.map((entry) => entry.id === record.id ? cancelled : entry);
-    window.localStorage.setItem(saleReturnsStorageKey, JSON.stringify(nextRecords));
+    writeLocalValue(saleReturnsStorageKey, JSON.stringify(nextRecords));
     if (record.invoiceId) {
       const nextInvoices = invoices.map((invoice) => String(invoice.id || invoice.invoiceId) === String(record.invoiceId)
         ? { ...invoice, ...returnSummaryForInvoice(record.invoiceId, nextRecords), updatedAt: new Date().toISOString() }
         : invoice);
-      window.localStorage.setItem(invoicesKey, JSON.stringify(nextInvoices));
+      writeLocalValue(invoicesKey, JSON.stringify(nextInvoices));
     }
-    if (!batchMode) window.localStorage.setItem(inventoryItemsStorageKey, JSON.stringify(nextInventory));
+    if (!batchMode) writeLocalValue(inventoryItemsStorageKey, JSON.stringify(nextInventory));
     if (returnQtyByItem.size) {
       const historyEntries = [...returnQtyByItem].flatMap(([key, quantity]) => {
         const item = inventory.find((entry) => itemInventoryKey(entry) === key);
         return item ? [{ id: crypto.randomUUID(), itemId: item.id, itemName: item.itemName || item.name, type: "Sales Return", direction: "reduce", quantity, note: `Credit Note cancellation ${record.number}`, reference: record.number, returnId: record.id, createdAt: new Date().toISOString() }] : [];
       });
-      window.localStorage.setItem(inventoryHistoryKey, JSON.stringify([...history, ...historyEntries]));
+      writeLocalValue(inventoryHistoryKey, JSON.stringify([...history, ...historyEntries]));
     }
     notifyBusinessDataChanged();
     return cancelled;
   } catch (error) {
     let rollbackError = null;
     for (const [key, value] of Object.entries(before)) {
-      try { if (value === null) window.localStorage.removeItem(key); else window.localStorage.setItem(key, value); }
+      try { if (value === null) removeLocalValue(key); else writeLocalValue(key, value); }
       catch (failure) { rollbackError ||= failure; }
     }
     if (rollbackError) throw new Error(`${error.message} Storage rollback was incomplete: ${rollbackError.message}`, { cause: error });

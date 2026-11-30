@@ -1,68 +1,58 @@
 /**
- * Database Maintenance API Router
- *
- * Endpoints for running database routines, monitoring table sizes,
- * and reclaiming MySQL disk space.
+ * Business-scoped database maintenance API.
+ * Database-wide metrics and table optimization are reserved for system admins.
  */
 
 import { Router } from "express";
-import {
-  runDatabaseMaintenance,
-  getDatabaseMaintenanceStatus,
-  pruneAuditTrails,
-  optimizeTargetTables,
-} from "../services/dbMaintenanceService.js";
-import { businessIdFromRequest } from "../db/mysql.js";
+import { getDatabaseMaintenanceStatus, optimizeTargetTables, pruneAuditTrails } from "../services/dbMaintenanceService.js";
 
 const router = Router();
 
-/**
- * GET /api/maintenance/status
- * Returns storage size breakdown, audit trail counts, and last maintenance timestamp
- */
-router.get("/status", async (_req, res) => {
+function isSystemAdmin(req) {
+  return ["system_admin", "superadmin"].includes(String(req.user?.role || "").toLowerCase());
+}
+
+router.get("/status", async (req, res) => {
+  if (!isSystemAdmin(req)) {
+    return res.status(403).json({ success: false, message: "System administrator access is required." });
+  }
   try {
-    const status = await getDatabaseMaintenanceStatus();
-    return res.json(status);
+    return res.json(await getDatabaseMaintenanceStatus());
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }
 });
 
-/**
- * POST /api/maintenance/run
- * Executes full database routine maintenance
- */
 router.post("/run", async (req, res) => {
+  if (String(req.user?.role || "").toLowerCase() !== "owner") {
+    return res.status(403).json({ success: false, message: "Business owner access is required." });
+  }
+
+  const requestedRetention = Number(req.body?.retentionDays ?? req.query.retentionDays ?? process.env.AUDIT_RETENTION_DAYS ?? 30);
+  if (!Number.isInteger(requestedRetention) || requestedRetention < 1 || requestedRetention > 3650) {
+    return res.status(400).json({ success: false, message: "retentionDays must be a whole number between 1 and 3650." });
+  }
+
   try {
-    const businessId = req.query.businessId || req.body?.businessId || businessIdFromRequest(req);
-    const retentionDays = parseInt(req.query.retentionDays || req.body?.retentionDays || process.env.AUDIT_RETENTION_DAYS || "30", 10);
-    const compactDuplicates = req.query.compactDuplicates !== "false" && req.body?.compactDuplicates !== false;
-    const optimize = req.query.optimize !== "false" && req.body?.optimize !== false;
-    const dryRun = req.query.dryRun === "true" || req.body?.dryRun === true;
-
-    const report = await runDatabaseMaintenance({
-      businessId,
-      retentionDays,
-      compactDuplicates,
-      optimize,
-      dryRun,
+    // Never accept businessId from the request; maintenance is limited to the authenticated tenant.
+    const report = await pruneAuditTrails({
+      businessId: req.user.businessId,
+      retentionDays: requestedRetention,
+      compactDuplicates: req.body?.compactDuplicates !== false && req.query.compactDuplicates !== "false",
+      dryRun: req.body?.dryRun === true || req.query.dryRun === "true",
     });
-
-    return res.json(report);
+    return res.json({ success: true, businessId: req.user.businessId, ...report });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }
 });
 
-/**
- * POST /api/maintenance/optimize
- * Runs OPTIMIZE TABLE on fragmentation-prone tables
- */
-router.post("/optimize", async (_req, res) => {
+router.post("/optimize", async (req, res) => {
+  if (!isSystemAdmin(req)) {
+    return res.status(403).json({ success: false, message: "System administrator access is required." });
+  }
   try {
-    const results = await optimizeTargetTables();
-    return res.json({ success: true, results });
+    return res.json({ success: true, results: await optimizeTargetTables() });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }

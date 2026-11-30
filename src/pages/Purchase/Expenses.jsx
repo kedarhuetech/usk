@@ -12,6 +12,7 @@ import { notifyBusinessDataChanged } from "../../services/businessDataChanged.js
 import { listBankAccounts } from "../../services/bankAccounts.js";
 import { expenseCategoriesDb, expenseItemsDb, transactionsDb } from "../../services/databaseRepository.js";
 import { isDatabaseMode } from "../../services/dataStorageConfig.js";
+import { resolveExpenseAmount } from "../../utils/expenseCalculations.js";
 
 const RECORDS_KEY = "ledgerly:expenses.v1";
 const CATEGORIES_KEY = "ledgerly:expenseCategories.v1";
@@ -24,6 +25,24 @@ const makeRow = () => ({ id: crypto.randomUUID(), item: "", hsn: "", description
 const makePayment = () => ({ id: crypto.randomUUID(), type: "Cash", amount: "" });
 
 function normalizeExpense(item) {
+  const rows = (item.rows || item.items || []).map((r) => ({
+    id: r.id || crypto.randomUUID(),
+    item: r.item || r.itemName || r.item_name || r.name || "Expense Item",
+    hsn: r.hsn || r.hsnCode || r.hsn_code || r.sac || r.sacCode || r.sac_code || "",
+    description: r.description || "",
+    qty: Number(r.qty ?? r.quantity ?? 1),
+    price: Number(r.price ?? r.unitPrice ?? r.unit_price ?? r.rate ?? 0),
+    discount: Number(r.discount ?? r.discountPercent ?? r.discount_percent ?? 0),
+    tax: r.tax !== undefined && r.tax !== null ? String(r.tax) : (r.tax_rate !== undefined ? String(r.tax_rate) : ""),
+  }));
+  const amount = resolveExpenseAmount({ ...item, rows });
+  const payments = Array.isArray(item.payments) ? item.payments : [];
+  const paymentTotal = payments.reduce((sum, payment) => sum + (Number(payment.amount) || 0), 0);
+  const explicitPaid = item.paid ?? item.paidAmount ?? item.paid_amount;
+  const explicitPaidValue = Number(explicitPaid || 0);
+  const paidValue = explicitPaidValue > 0 ? explicitPaidValue : paymentTotal;
+  const paid = paidValue > 0 ? paidValue : (String(item.status || "").toLowerCase() === "paid" ? amount : 0);
+
   return {
     ...item,
     id: item.id,
@@ -31,21 +50,12 @@ function normalizeExpense(item) {
     category: item.category || item.notes || "General",
     party: item.party || item.partyName || "",
     date: item.date || item.transactionDate || (item.createdAt ? item.createdAt.slice(0, 10) : today()),
-    amount: Number(item.amount ?? item.totalAmount ?? 0),
-    paid: Number(item.paid ?? item.paidAmount ?? item.totalAmount ?? 0),
+    amount,
+    paid,
     status: item.status || "Paid",
     gst: Boolean(item.gst),
-    rows: (item.rows || item.items || []).map((r) => ({
-      id: r.id || crypto.randomUUID(),
-      item: r.item || r.itemName || r.name || "Expense Item",
-      hsn: r.hsn || r.hsnCode || r.hsn_code || r.sac || r.sacCode || r.sac_code || "",
-      description: r.description || "",
-      qty: Number(r.qty ?? r.quantity ?? 1),
-      price: Number(r.price ?? r.unitPrice ?? 0),
-      discount: Number(r.discount ?? 0),
-      tax: r.tax !== undefined && r.tax !== null ? String(r.tax) : (r.tax_rate !== undefined ? String(r.tax_rate) : ""),
-    })),
-    payments: item.payments || [{ id: crypto.randomUUID(), type: item.paymentMode || "Cash", amount: Number(item.paidAmount ?? item.totalAmount ?? 0) }],
+    rows,
+    payments: payments.length ? payments : [{ id: crypto.randomUUID(), type: item.paymentMode || item.paymentType || "Cash", amount: paid }],
     history: item.history || [],
   };
 }
@@ -325,11 +335,15 @@ export default function Expenses() {
     let isMounted = true;
     async function fetchExpenses() {
       try {
-        const list = await transactionsDb.listByType("expense");
-        if (isMounted && Array.isArray(list) && list.length > 0) {
-          setRecords(list.map(normalizeExpense));
+        const list = await transactionsDb.listByType("expense", { throwOnError: true });
+        if (isMounted && Array.isArray(list)) {
+          const normalized = list.map(normalizeExpense);
+          setRecords(normalized);
+          localStorage.setItem(RECORDS_KEY, JSON.stringify(normalized));
         }
-      } catch {}
+      } catch (error) {
+        if (isMounted) toast.error(error.message || "Could not load expenses from the database.");
+      }
     }
     async function fetchCategories() {
       try {
@@ -351,25 +365,14 @@ export default function Expenses() {
     async function fetchExpenseItems() {
       try {
         const list = await expenseItemsDb.getAll();
-        if (isMounted && Array.isArray(list) && list.length > 0) {
-          setExpenseItems(prev => {
-            const map = new Map((prev || []).map(i => [String(i?.item || "").toLowerCase(), i]));
-            for (const item of list) {
-              const name = String(item?.item || item?.name || item?.itemName || "").trim();
-              if (name) {
-                const hsn = item.hsn || item.hsn_code || item.hsnCode || item.sac || item.sac_code || "";
-                map.set(name.toLowerCase(), {
-                  ...item,
-                  item: name,
-                  hsn,
-                  tax: item.tax !== undefined && item.tax !== null ? String(item.tax) : (item.taxRate !== undefined ? String(item.taxRate) : ""),
-                });
-              }
-            }
-            const combined = Array.from(map.values());
-            localStorage.setItem(EXPENSE_ITEMS_KEY, JSON.stringify(combined));
-            return combined;
-          });
+        if (isMounted && Array.isArray(list)) {
+          const normalized = list.map((item) => {
+            const name = String(item?.item || item?.name || item?.itemName || "").trim();
+            const hsn = item.hsn || item.hsn_code || item.hsnCode || item.sac || item.sac_code || "";
+            return { ...item, item: name, hsn, tax: item.tax != null ? String(item.tax) : (item.taxRate != null ? String(item.taxRate) : "") };
+          }).filter((item) => item.item);
+          setExpenseItems(normalized);
+          localStorage.setItem(EXPENSE_ITEMS_KEY, JSON.stringify(normalized));
         }
       } catch (err) {
         console.warn("[Expenses] Failed to fetch expense items from DB:", err);
@@ -481,7 +484,12 @@ export default function Expenses() {
       });
 
       if (isDatabaseMode() && clean.category) {
-        expenseCategoriesDb.save({ categoryName: clean.category, expenseType: "indirect" }).catch(() => {});
+        try {
+          await expenseCategoriesDb.save({ categoryName: clean.category, expenseType: "indirect" });
+        } catch (error) {
+          console.error("[Expenses] Expense saved, but category sync failed:", error);
+          toast.error("Expense saved, but its category could not be synced to the database.");
+        }
       }
 
       // Also remember new row items in expenseItems cache
@@ -508,7 +516,12 @@ export default function Expenses() {
 
       if (isDatabaseMode()) {
         for (const ni of newItemsToStore) {
-          expenseItemsDb.save(ni).catch(() => {});
+          try {
+            await expenseItemsDb.save(ni);
+          } catch (error) {
+            console.error("[Expenses] Expense saved, but item sync failed:", error);
+            toast.error(`Expense saved, but item “${ni.item}” could not be synced to the database.`);
+          }
         }
       }
 
@@ -528,11 +541,15 @@ export default function Expenses() {
       message: `Delete expense ${entry.number}?`,
       confirmText: "Delete",
       confirmColor: "red",
-      onConfirm: () => {
-        setConfirmModal((prev) => ({ ...prev, isOpen: false }));
-        saveRecords(records.filter(record => record.id !== entry.id));
-        transactionsDb.remove(entry.id).catch(() => {});
-        toast.success(`Expense ${entry.number} deleted.`);
+      onConfirm: async () => {
+        try {
+          await transactionsDb.remove(entry.id);
+          saveRecords(records.filter(record => record.id !== entry.id));
+          setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+          toast.success(`Expense ${entry.number} deleted.`);
+        } catch (error) {
+          toast.error(error.message || `Could not delete expense ${entry.number}.`);
+        }
       },
     });
     setMenuId("");
@@ -543,27 +560,6 @@ export default function Expenses() {
     const trimmedItem = draft.item.trim();
     const hsnValue = String(draft.hsn || "").trim();
 
-    if (itemModal?.rowId && editor) {
-      setEditor(current => (current ? {
-        ...current,
-        entry: {
-          ...current.entry,
-          rows: current.entry.rows.map(row =>
-            row.id === itemModal.rowId
-              ? {
-                  ...row,
-                  ...draft,
-                  item: trimmedItem,
-                  hsn: hsnValue,
-                  price: draft.price !== undefined && draft.price !== "" ? draft.price : row.price,
-                  tax: draft.tax !== undefined && draft.tax !== "" ? draft.tax : row.tax,
-                }
-              : row
-          ),
-        },
-      } : null));
-    }
-
     const newItemObj = {
       item: trimmedItem,
       hsn: hsnValue,
@@ -573,11 +569,6 @@ export default function Expenses() {
       category: draft.category || "Expenses",
     };
 
-    const nextItems = [newItemObj, ...expenseItems.filter(item => String(item?.item || "").toLowerCase() !== trimmedItem.toLowerCase())];
-    setExpenseItems(nextItems);
-    localStorage.setItem(EXPENSE_ITEMS_KEY, JSON.stringify(nextItems));
-
-    // Also persist to MySQL expense_items so it survives across sessions and devices
     try {
       if (isDatabaseMode()) {
         await expenseItemsDb.save({
@@ -590,7 +581,25 @@ export default function Expenses() {
         });
       }
     } catch (err) {
-      console.warn("[Expenses] Failed to sync new expense item to DB:", err);
+      toast.error(err.message || "Could not save expense item to the database.");
+      return;
+    }
+
+    const nextItems = [newItemObj, ...expenseItems.filter(item => String(item?.item || "").toLowerCase() !== trimmedItem.toLowerCase())];
+    setExpenseItems(nextItems);
+    localStorage.setItem(EXPENSE_ITEMS_KEY, JSON.stringify(nextItems));
+    if (itemModal?.rowId && editor) {
+      setEditor(current => (current ? {
+        ...current,
+        entry: {
+          ...current.entry,
+          rows: current.entry.rows.map(row => row.id === itemModal.rowId ? {
+            ...row, ...draft, item: trimmedItem, hsn: hsnValue,
+            price: draft.price !== undefined && draft.price !== "" ? draft.price : row.price,
+            tax: draft.tax !== undefined && draft.tax !== "" ? draft.tax : row.tax,
+          } : row),
+        },
+      } : null));
     }
 
     if (tab === "Items") {
@@ -607,15 +616,16 @@ export default function Expenses() {
       toast.error("This category already exists.");
       return;
     }
-    const updated = dedupeNames([...categories, name]);
-    saveCategories(updated);
     if (isDatabaseMode()) {
       try {
         await expenseCategoriesDb.save({ categoryName: name, expenseType: "indirect" });
       } catch (dbErr) {
-        console.warn("[Expenses] Failed to sync new category to MySQL:", dbErr);
+        toast.error(dbErr.message || "Could not save the expense category to the database.");
+        return;
       }
     }
+    const updated = dedupeNames([...categories, name]);
+    saveCategories(updated);
     updateEntry("category", name);
     setSelected(name);
     setCategoryName("");

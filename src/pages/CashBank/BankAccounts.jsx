@@ -107,21 +107,24 @@ function TransactionForm({ account, onClose, onSaved }) {
     setSaving(true);
     try {
       const saved = await saveBankTransaction({ ...payload, id: recordId });
+      let warning = "";
       if (form.isCashTransfer) {
         try {
           const isDeposit = form.type === "money-in";
           const delta = isDeposit ? -Number(form.amount) : Number(form.amount);
-          saveCashAdjustment({
+          await saveCashAdjustment({
             id: `contra-${recordId}`,
             date: form.date,
             actualBalance: 0,
             amount: delta,
             reason: `Contra transfer: ${isDeposit ? "Deposit from Cash" : "Withdrawal to Cash"} (${account.accountName})`,
             relatedBankTransactionId: recordId,
-          }).catch(() => {});
-        } catch {}
+          });
+        } catch (cashError) {
+          warning = `Bank transaction saved, but its matching cash adjustment failed: ${cashError.message || "database error"}.`;
+        }
       }
-      onSaved(saved);
+      onSaved(saved, warning);
     } catch (saveError) {
       setError(saveError.message || "Could not save this transaction. Check that the backend and database are available.");
     } finally {
@@ -216,9 +219,9 @@ function BankAccounts() {
     if (editingAccount) setDetailAccountId(saved.id);
   };
 
-  const transactionSaved = async () => {
+  const transactionSaved = async (_saved, warning) => {
     setTransactionAccount(null);
-    setNotice("Bank transaction recorded. The book balance has been recalculated.");
+    setNotice(warning || "Bank transaction recorded. The book balance has been recalculated.");
     await refresh();
   };
 

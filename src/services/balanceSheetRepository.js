@@ -2,8 +2,10 @@
 // changing the accounting functions or report components.
 import { listBankAccounts, listBankTransactions } from "./bankAccounts.js";
 import { getAllLoans } from "./loanAccountsRepository.js";
-import { balanceSheetDb } from "./databaseRepository.js";
+import { balanceSheetDb, cashBankDb, transactionsDb } from "./databaseRepository.js";
 import { isDatabaseMode } from "./dataStorageConfig.js";
+import { readTransactionCollection, readTransactionValue } from "./transactionRepository.js";
+import { loadBusinessItems } from "./businessRecords.js";
 
 export const BALANCE_SHEET_ACCOUNTS_KEY = "usv.balanceSheetAccounts.v1";
 
@@ -20,10 +22,18 @@ export function createLocalBalanceSheetRepository(storage = typeof window !== "u
   const read = (key, fallback) => { try { const value = JSON.parse(storage?.getItem(key) || "null"); return value ?? fallback; } catch { return fallback; } };
   return {
     async load() {
-      const transactions = Object.fromEntries(Object.entries(TRANSACTION_KEYS).map(([name, key]) => [name, read(key, name === "saleUi" ? {} : [])]));
+      if (isDatabaseMode()) await transactionsDb.listAll({ throwOnError: true });
+      const transactions = Object.fromEntries(Object.entries(TRANSACTION_KEYS).map(([name, key]) => [
+        name,
+        isDatabaseMode()
+          ? (name === "saleUi" ? readTransactionValue(key, {}) : readTransactionCollection(key))
+          : read(key, name === "saleUi" ? {} : []),
+      ]));
+      if (isDatabaseMode()) transactions.items = await loadBusinessItems();
       let bankAccounts = [], bankTransactions = [], bankUnavailable = false, loans = [];
       try { [bankAccounts, bankTransactions] = await Promise.all([listBankAccounts(), listBankTransactions()]); }
       catch { bankUnavailable = true; }
+      if (isDatabaseMode()) transactions.cashAdjustments = await cashBankDb.syncCashInHand({ throwOnError: true });
       try { loans = await getAllLoans(); } catch { /* Missing loan storage is treated as unavailable data. */ }
 
       let accounts = read(BALANCE_SHEET_ACCOUNTS_KEY, []);

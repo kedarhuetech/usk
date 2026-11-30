@@ -94,6 +94,28 @@ export function rowAmount(row = {}, gst = false) {
   return discounted + tax;
 }
 
+// Some older/API expense records have a zero header total while their item
+// rows contain the actual value. Use that row total only when the stored
+// header total is zero; otherwise preserve the saved amount.
+export function resolveExpenseAmount(record = {}) {
+  const rows = Array.isArray(record.rows)
+    ? record.rows
+    : Array.isArray(record.items)
+      ? record.items
+      : [];
+  const calculated = rows.reduce((sum, row) => sum + rowAmount({
+    qty: row?.qty ?? row?.quantity ?? 1,
+    price: row?.price ?? row?.unitPrice ?? row?.unit_price ?? row?.rate ?? 0,
+    discount: row?.discount ?? row?.discountPercent ?? row?.discount_percent ?? 0,
+    tax: row?.tax ?? row?.taxPercent ?? row?.tax_percent ?? row?.taxRate ?? row?.tax_rate ?? 0,
+  }, Boolean(record.gst)), 0);
+  const savedAmounts = [record.amount, record.totalAmount, record.total_amount, record.total]
+    .map((value) => Number(value))
+    .filter(Number.isFinite);
+  const storedAmount = savedAmounts.find((value) => value !== 0) ?? savedAmounts[0] ?? 0;
+  return storedAmount === 0 && calculated > 0 ? calculated : storedAmount;
+}
+
 /**
  * Normalizes an expense record from storage.
  */
@@ -105,14 +127,7 @@ export function normalizeExpense(record, index = 0) {
   const rows = Array.isArray(record.rows) ? record.rows : [];
   const payments = Array.isArray(record.payments) ? record.payments : [];
 
-  const calculatedAmount = rows.reduce(
-    (sum, r) => sum + rowAmount(r, Boolean(record.gst)),
-    0
-  );
-
-  const amount = Number(
-    record.amount ?? record.total ?? calculatedAmount ?? 0
-  );
+  const amount = resolveExpenseAmount(record);
 
   const sumEnteredPayments = payments.reduce(
     (sum, p) => sum + (Number(p.amount) || 0),

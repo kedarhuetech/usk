@@ -584,8 +584,7 @@ function Reports({ defaultReport }) {
             paymentTypeOf(row) === paymentFilter;
 
           const dateMatches =
-            (!from || !date || date >= from) &&
-            (!to || !date || date <= to);
+            (!from && !to) || (Boolean(date) && (!from || date >= from) && (!to || date <= to));
 
           return (
             dateMatches &&

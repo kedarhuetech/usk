@@ -18,16 +18,17 @@ import {
 import { toast } from "../../components/Common/Toast.jsx";
 import ConfirmModal from "../../components/Common/ConfirmModal.jsx";
 import { buildUnifiedDocumentHtml, openPrintWindow } from "../../services/unifiedPrintService.js";
+import { isDatabaseMode } from "../../services/dataStorageConfig.js";
+import { cashBankDb, transactionsDb } from "../../services/databaseRepository.js";
+import { readTransactionCollection, readTransactionValue, writeTransactionCollection } from "../../services/transactionRepository.js";
+import { listBankTransactions } from "../../services/bankAccounts.js";
 
 /* ─── helpers ─────────────────────────────────────────────────────────────── */
 const readLocal = (...keys) => {
   for (const key of keys) {
     try {
-      const val = window.localStorage.getItem(key);
-      if (val) {
-        const parsed = JSON.parse(val);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
+      const parsed = readTransactionCollection(key);
+      if (parsed.length > 0) return parsed;
     } catch {}
   }
   return [];
@@ -35,18 +36,15 @@ const readLocal = (...keys) => {
 
 const readLocalObject = (key) => {
   try {
-    const val = window.localStorage.getItem(key);
-    if (val) {
-      const parsed = JSON.parse(val);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
-    }
+    const parsed = readTransactionValue(key, {});
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
   } catch {}
   return {};
 };
 
 const writeLocal = (key, data) => {
   try {
-    window.localStorage.setItem(key, JSON.stringify(data));
+    writeTransactionCollection(key, data);
     window.dispatchEvent(new Event("ledgerly:business-data-changed"));
     window.dispatchEvent(new Event("storage"));
   } catch (err) {
@@ -101,14 +99,50 @@ export default function CashFlowReport() {
   const [historyModal, setHistoryModal] = useState(null); // row
   const [deleteConfirmRow, setDeleteConfirmRow] = useState(null);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
+  const [databaseLoadError, setDatabaseLoadError] = useState("");
+  const [databaseCashData, setDatabaseCashData] = useState(null);
 
   const menuRef = useRef(null);
 
   useEffect(() => {
-    const handleUpdate = () => setRefreshTrigger((k) => k + 1);
+    let mounted = true;
+    const loadFromDatabase = async () => {
+      if (!isDatabaseMode()) return;
+      try {
+        await transactionsDb.listAll({ throwOnError: true });
+        const [adjustments, bankTransactions] = await Promise.all([
+          cashBankDb.syncCashInHand({ throwOnError: true }),
+          listBankTransactions(),
+        ]);
+        if (!Array.isArray(adjustments) || !Array.isArray(bankTransactions)) throw new Error("Invalid cash flow records returned by the database.");
+        if (mounted) {
+          setDatabaseCashData({
+            sales: readTransactionCollection("ledgerly:saleInvoices.v1"),
+            purchases: readTransactionCollection("ledgerly:purchaseBills.v1"),
+            paymentIns: readTransactionCollection("ledgerly:paymentIns.v1"),
+            paymentOuts: readTransactionCollection("ledgerly:paymentOuts.v1"),
+            expenses: readTransactionCollection("ledgerly:expenses.v1"),
+            adjustments,
+            bankTransactions,
+            saleReturns: readTransactionCollection("ledgerly:saleReturns.v1"),
+            purchaseReturns: readTransactionCollection("ledgerly:purchaseReturns.v1"),
+            saleInvoiceUi: readTransactionValue("ledgerly:saleInvoiceUiActions.v1", {}),
+          });
+        }
+        if (mounted) setDatabaseLoadError("");
+      } catch (error) {
+        console.error("[Cash Flow] Could not refresh report data from the database:", error);
+        if (mounted) { setDatabaseCashData(null); setDatabaseLoadError("Could not load current report data from the database. Values are hidden to avoid showing stale totals."); }
+      } finally {
+        if (mounted) setRefreshTrigger((k) => k + 1);
+      }
+    };
+    const handleUpdate = () => { setRefreshTrigger((k) => k + 1); loadFromDatabase(); };
+    loadFromDatabase();
     window.addEventListener("ledgerly:business-data-changed", handleUpdate);
     window.addEventListener("storage", handleUpdate);
     return () => {
+      mounted = false;
       window.removeEventListener("ledgerly:business-data-changed", handleUpdate);
       window.removeEventListener("storage", handleUpdate);
     };
@@ -154,16 +188,19 @@ export default function CashFlowReport() {
 
   /* ── Load all cash transactions using robust accounting calculations ── */
   const allCashEntries = useMemo(() => {
-    const sales = readLocal("ledgerly:saleInvoices.v1");
-    const purchases = readLocal("ledgerly:purchaseBills.v1");
-    const paymentIns = readLocal("ledgerly:paymentIns.v1");
-    const paymentOuts = readLocal("ledgerly:paymentOuts.v1");
-    const expenses = readLocal("ledgerly:expenses.v1");
-    const adjustments = readLocal("ledgerly:cashAdjustments.v1");
-    const saleInvoiceUi = readLocalObject("ledgerly:saleInvoiceUiActions.v1");
-    const bankTransactions = readLocal("ledgerly:bankTransactions.v1", "bank-transactions");
-    const saleReturns = readLocal("ledgerly:saleReturns.v1");
-    const purchaseReturns = readLocal("ledgerly:purchaseReturns.v1");
+    if (isDatabaseMode() && databaseLoadError) return [];
+    const source = isDatabaseMode() ? databaseCashData : null;
+    if (isDatabaseMode() && !source) return [];
+    const sales = source?.sales ?? readLocal("ledgerly:saleInvoices.v1");
+    const purchases = source?.purchases ?? readLocal("ledgerly:purchaseBills.v1");
+    const paymentIns = source?.paymentIns ?? readLocal("ledgerly:paymentIns.v1");
+    const paymentOuts = source?.paymentOuts ?? readLocal("ledgerly:paymentOuts.v1");
+    const expenses = source?.expenses ?? readLocal("ledgerly:expenses.v1");
+    const adjustments = source?.adjustments ?? readLocal("ledgerly:cashAdjustments.v1");
+    const saleInvoiceUi = source?.saleInvoiceUi ?? readLocalObject("ledgerly:saleInvoiceUiActions.v1");
+    const bankTransactions = source?.bankTransactions ?? readLocal("ledgerly:bankTransactions.v1", "bank-transactions");
+    const saleReturns = source?.saleReturns ?? readLocal("ledgerly:saleReturns.v1");
+    const purchaseReturns = source?.purchaseReturns ?? readLocal("ledgerly:purchaseReturns.v1");
 
     return buildCashFlowEntries({
       sales,
@@ -177,7 +214,7 @@ export default function CashFlowReport() {
       purchaseReturns,
       saleInvoiceUi,
     });
-  }, [refreshTrigger]);
+  }, [refreshTrigger, databaseLoadError, databaseCashData]);
 
   // Filter entries in range & search, and calculate opening balance and running balance
   const { openingBalance, filteredRows, totalCashIn, totalCashOut, closingBalance } = useMemo(() => {
@@ -373,6 +410,7 @@ export default function CashFlowReport() {
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-white text-[#263b57]">
+      {databaseLoadError && <div role="alert" className="mx-4 mt-3 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">{databaseLoadError}</div>}
       {/* ── Top Bar ── */}
       <div className="flex flex-wrap items-center justify-between border-b border-gray-200 px-6 py-3.5 gap-3">
         <div className="flex flex-wrap items-center gap-3">

@@ -601,11 +601,15 @@ export default function DeliveryChallans() {
         message: `Delete delivery challan ${challan.number}?`,
         confirmText: "Delete",
         confirmColor: "red",
-        onConfirm: () => {
-          setConfirmModal((prev) => ({ ...prev, isOpen: false }));
-          persist(challans.filter((entry) => entry.id !== challan.id));
-          transactionsDb.remove(challan.id).catch(() => {});
-          toast.success(`Challan ${challan.number} deleted.`);
+        onConfirm: async () => {
+          try {
+            await transactionsDb.remove(challan.id);
+            persist(challans.filter((entry) => entry.id !== challan.id));
+            setConfirmModal((prev) => ({ ...prev, isOpen: false }));
+            toast.success(`Challan ${challan.number} deleted.`);
+          } catch (error) {
+            toast.error(error.message || `Could not delete challan ${challan.number}.`);
+          }
         },
       });
     }

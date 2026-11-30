@@ -64,20 +64,22 @@ function markStateUsed(state, expiresAt) {
 }
 
 // Creates state.
-function createState(returnTo = "/business-growth/smart-ads") {
+function createState(returnTo = "/business-growth/smart-ads", businessId = "") {
   cleanupExpiredStates();
   const state = crypto.randomBytes(24).toString("hex");
   const expiresAt = Date.now() + OAUTH_STATE_TTL_MS;
   const sanitizedReturnTo = safeReturnTo(returnTo);
+  const tenantId = String(businessId || "").trim();
   oauthStates.set(state, {
     returnTo: sanitizedReturnTo,
+    businessId: tenantId,
     expiresAt,
   });
   return {
     state,
     returnTo: sanitizedReturnTo,
     expiresAt,
-    cookieValue: encodeStateCookie({ state, returnTo: sanitizedReturnTo, expiresAt }),
+    cookieValue: encodeStateCookie({ state, returnTo: sanitizedReturnTo, businessId: tenantId, expiresAt }),
   };
 }
 
@@ -103,7 +105,7 @@ export function buildMetaAuthorizationUrl(returnTo) {
 }
 
 // Builds meta authorization request.
-export function buildMetaAuthorizationRequest(returnTo, { rerequest = false } = {}) {
+export function buildMetaAuthorizationRequest(returnTo, { rerequest = false, businessId = "" } = {}) {
   const config = getMetaOAuthConfig();
   if (!config.configured) {
     const error = new Error("Meta environment configuration is missing.");
@@ -111,7 +113,7 @@ export function buildMetaAuthorizationRequest(returnTo, { rerequest = false } = 
     throw error;
   }
 
-  const stateRecord = createState(returnTo);
+  const stateRecord = createState(returnTo, businessId);
   const params = new URLSearchParams({
     client_id: config.appId,
     redirect_uri: config.redirectUri,
@@ -158,6 +160,7 @@ export function validateMetaOAuthState(state, cookieValue = "") {
 
   return {
     returnTo: safeReturnTo(decodedCookie.returnTo),
+    businessId: String(decodedCookie.businessId || "").trim(),
     expiresAt: decodedCookie.expiresAt,
   };
 }

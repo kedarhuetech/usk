@@ -195,8 +195,9 @@ export default function SalePurchaseByPartyGroupReport() {
       const dateYmd = parseYMD(
         s.form?.invoiceDate || s.invoiceDate || s.date || s.createdAt
       );
-      if (from && dateYmd && dateYmd < from) return;
-      if (to && dateYmd && dateYmd > to) return;
+      if ((from || to) && !dateYmd) return;
+      if (from && dateYmd < from) return;
+      if (to && dateYmd > to) return;
 
       const pName = (
         s.form?.customer || s.customer || s.partyName || s.party || "Cash Sale"
@@ -226,8 +227,9 @@ export default function SalePurchaseByPartyGroupReport() {
           p.date ||
           p.createdAt
       );
-      if (from && dateYmd && dateYmd < from) return;
-      if (to && dateYmd && dateYmd > to) return;
+      if ((from || to) && !dateYmd) return;
+      if (from && dateYmd < from) return;
+      if (to && dateYmd > to) return;
 
       const pName = (
         p.form?.customer || p.supplier || p.partyName || p.party || "Supplier"

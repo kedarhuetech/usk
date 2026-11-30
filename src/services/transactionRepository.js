@@ -1,7 +1,7 @@
 import { notifyBusinessDataChanged } from "./businessDataChanged.js";
 import { isDatabaseMode } from "./dataStorageConfig.js";
 import { expenseCategoriesDb } from "./databaseRepository.js";
-import { getScopedStorageKey } from "../config/businessConfig.js";
+import { getScopedStorageKey, hasAuthenticatedBusinessContext } from "../config/businessConfig.js";
 import { transactionStorageKeys } from "../constants/transactionStorageKeys.js";
 import {
   DEFAULT_EXPENSE_CATEGORIES,
@@ -54,18 +54,19 @@ export function readTransactionCollection(key) {
   if (memoryStore.has(scopedKey)) {
     return memoryStore.get(scopedKey) || [];
   }
-  if (memoryStore.has(key)) {
+  if (!hasAuthenticatedBusinessContext() && memoryStore.has(key)) {
     return memoryStore.get(key) || [];
   }
   if (typeof window === "undefined" || !window.localStorage) return [];
-  const raw = window.localStorage.getItem(scopedKey) ?? window.localStorage.getItem(key);
+  const raw = window.localStorage.getItem(scopedKey) ??
+    (hasAuthenticatedBusinessContext() ? null : window.localStorage.getItem(key));
   if (raw == null) return [];
   let value;
   try { value = JSON.parse(raw); }
   catch (error) { throw new Error(`Saved transaction data (${key}) is corrupted: ${error.message}`, { cause: error }); }
   if (!Array.isArray(value)) throw new Error(`Saved transaction data (${key}) must be a list.`);
   memoryStore.set(scopedKey, value);
-  memoryStore.set(key, value);
+  if (!hasAuthenticatedBusinessContext()) memoryStore.set(key, value);
   return value;
 }
 
@@ -73,10 +74,10 @@ export function writeTransactionCollection(key, records) {
   if (!Array.isArray(records)) throw new Error("Transaction records must be an array.");
   const scopedKey = getScopedStorageKey(key);
   memoryStore.set(scopedKey, records);
-  memoryStore.set(key, records);
   try {
     storage().setItem(scopedKey, JSON.stringify(records));
-    if (scopedKey !== key) {
+    if (scopedKey !== key && !hasAuthenticatedBusinessContext()) {
+      memoryStore.set(key, records);
       storage().setItem(key, JSON.stringify(records));
     }
   } catch {}
@@ -86,9 +87,10 @@ export function writeTransactionCollection(key, records) {
 export function readTransactionValue(key, fallback = null) {
   const scopedKey = getScopedStorageKey(key);
   if (memoryStore.has(scopedKey)) return memoryStore.get(scopedKey);
-  if (memoryStore.has(key)) return memoryStore.get(key);
+  if (!hasAuthenticatedBusinessContext() && memoryStore.has(key)) return memoryStore.get(key);
   if (typeof window === "undefined" || !window.localStorage) return fallback;
-  const raw = window.localStorage.getItem(scopedKey) ?? window.localStorage.getItem(key);
+  const raw = window.localStorage.getItem(scopedKey) ??
+    (hasAuthenticatedBusinessContext() ? null : window.localStorage.getItem(key));
   if (raw == null) return fallback;
   try {
     const value = JSON.parse(raw);

@@ -1,41 +1,25 @@
 import { apiRequest, API_BASE_URL } from "./apiClient.js";
 import { defaultWhatsAppMarketingTemplates } from "../constants/whatsappMarketingData.js";
 
-// Reads json response.
-async function readJsonResponse(response, fallbackMessage) {
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok || payload.success === false) {
-    const error = new Error(payload.message || fallbackMessage);
-    error.payload = payload;
-    error.status = response.status;
-    throw error;
-  }
-  return payload;
-}
-
 // Gets whats app connection status.
 export async function getWhatsAppConnectionStatus() {
-  const response = await fetch(`${API_BASE_URL}/api/auth/whatsapp/status`);
-  return readJsonResponse(response, "Unable to load WhatsApp Business connection status.");
+  return apiRequest("/auth/whatsapp/status");
 }
 
 // Gets whats app connection.
 export async function getWhatsAppConnection() {
-  const response = await fetch(`${API_BASE_URL}/api/whatsapp-business/connection`);
-  return readJsonResponse(response, "Unable to load WhatsApp Business connection.");
+  return apiRequest("/whatsapp-business/connection");
 }
 
 // Starts whats app connection.
-export function startWhatsAppConnection() {
-  window.location.assign(`${API_BASE_URL}/api/auth/whatsapp`);
+export async function startWhatsAppConnection() {
+  const result = await apiRequest("/auth/whatsapp/start", { method: "POST" });
+  window.location.assign(result.authorizationUrl);
 }
 
 // Connects whats app test mode.
 export async function connectWhatsAppTestMode() {
-  const response = await fetch(`${API_BASE_URL}/api/auth/whatsapp/test-connect`, {
-    method: "POST",
-  });
-  return readJsonResponse(response, "Unable to connect WhatsApp test setup.");
+  return apiRequest("/auth/whatsapp/test-connect", { method: "POST" });
 }
 
 // This helper handles whats app embedded signup logic.
@@ -44,12 +28,10 @@ export async function completeWhatsAppEmbeddedSignup(payload) {
     ...payload,
     redirectUri: typeof window !== "undefined" ? window.location.origin : "",
   };
-  const response = await fetch(`${API_BASE_URL}/api/auth/whatsapp/embedded-signup`, {
+  return apiRequest("/auth/whatsapp/embedded-signup", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(enrichedPayload),
   });
-  return readJsonResponse(response, "Unable to complete WhatsApp Embedded Signup.");
 }
 
 // Gets whats app assets.
@@ -58,8 +40,7 @@ export async function getWhatsAppAssets({ businessId, wabaId } = {}) {
   const url = new URL(`${API_BASE_URL}/api/whatsapp-business/assets`, origin);
   if (businessId) url.searchParams.set("businessId", businessId);
   if (wabaId) url.searchParams.set("wabaId", wabaId);
-  const response = await fetch(url.toString());
-  return readJsonResponse(response, "Unable to load WhatsApp Business assets.");
+  return apiRequest(url.pathname.replace(/^\/api/, "") + url.search);
 }
 
 // Gets whats app marketing templates from API.
@@ -89,90 +70,71 @@ export async function getWhatsAppMarketingTemplates(filters = {}) {
 
 // Gets approved whats app templates.
 export async function getApprovedWhatsAppTemplates() {
-  const response = await fetch(`${API_BASE_URL}/api/whatsapp-business/templates`);
-  return readJsonResponse(response, "Unable to load approved WhatsApp templates.");
+  return apiRequest("/whatsapp-business/templates");
 }
 
 // Gets whats app customers.
 export async function getWhatsAppCustomers() {
-  const response = await fetch(`${API_BASE_URL}/api/whatsapp-business/customers`);
-  return readJsonResponse(response, "Unable to load WhatsApp customers.");
+  return apiRequest("/whatsapp-business/customers");
 }
 
 // Saves whats app selection.
 export async function saveWhatsAppSelection(selection) {
-  const response = await fetch(`${API_BASE_URL}/api/whatsapp-business/selection`, {
+  return apiRequest("/whatsapp-business/selection", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(selection),
   });
-  return readJsonResponse(response, "Unable to save WhatsApp Business selection.");
 }
 
 // Validates whats app campaign.
 export async function validateWhatsAppCampaign(payload) {
-  const response = await fetch(`${API_BASE_URL}/api/whatsapp-business/campaigns/validate`, {
+  return apiRequest("/whatsapp-business/campaigns/validate", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  return readJsonResponse(response, "Unable to validate WhatsApp campaign.");
 }
 
 // This helper handles whats app campaign logic.
 export async function prepareWhatsAppCampaign(payload) {
-  const response = await fetch(`${API_BASE_URL}/api/whatsapp-business/campaigns/prepare`, {
+  return apiRequest("/whatsapp-business/campaigns/prepare", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  return readJsonResponse(response, "Unable to prepare WhatsApp campaign.");
 }
 
 // Sends whats app campaign.
 export async function sendWhatsAppCampaign(payload) {
-  const response = await fetch(`${API_BASE_URL}/api/whatsapp-business/campaigns/send`, {
+  return apiRequest("/whatsapp-business/campaigns/send", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  return readJsonResponse(response, "WhatsApp bulk delivery is not configured.");
 }
 
 // This helper handles whats app campaign logic.
 export async function scheduleWhatsAppCampaign(payload) {
-  const response = await fetch(`${API_BASE_URL}/api/whatsapp-business/campaigns/schedule`, {
+  return apiRequest("/whatsapp-business/campaigns/schedule", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  return readJsonResponse(response, "WhatsApp scheduling is not configured.");
 }
 
 // Disconnects whats app business.
 export async function disconnectWhatsAppBusiness() {
-  const response = await fetch(`${API_BASE_URL}/api/auth/whatsapp/disconnect`, {
-    method: "POST",
-  });
-  return readJsonResponse(response, "Unable to disconnect WhatsApp Business.");
+  return apiRequest("/auth/whatsapp/disconnect", { method: "POST" });
 }
 
 // Sends whats app test message.
 export async function sendWhatsAppTestMessage(payload) {
-  const response = await fetch(`${API_BASE_URL}/api/whatsapp-business/send-test`, {
+  return apiRequest("/whatsapp-business/send-test", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  return readJsonResponse(response, "Unable to send WhatsApp test message.");
 }
 
 // Requests approval for a new WhatsApp template from Meta.
 export async function requestWhatsAppTemplateApproval(payload) {
-  const response = await fetch(`${API_BASE_URL}/api/whatsapp-business/templates/request-approval`, {
+  return apiRequest("/whatsapp-business/templates/request-approval", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  return readJsonResponse(response, "Unable to request template approval from Meta.");
 }
