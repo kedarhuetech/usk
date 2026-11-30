@@ -1215,8 +1215,8 @@ function Reports({ defaultReport }) {
               {isPurchase ? (
                 <div className="flex flex-wrap items-center gap-4">
                   {[
-                    ["Paid", paidTotal, "bg-emerald-900/50 text-emerald-300"],
-                    ["Unpaid", unpaidTotal, "bg-blue-900/60 text-blue-200"],
+                    ["Paid", paidTotal, "bg-emerald-900/50 text-emerald-950"],
+                    ["Unpaid", unpaidTotal, "bg-blue-900/60 text-blue-950"],
                     ["Total", totals.amount, "bg-blue-700 text-white"],
                   ].map(([label, amount, color], index) => (
                     <div

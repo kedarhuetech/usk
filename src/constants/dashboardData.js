@@ -20,6 +20,7 @@ export const dashboardData = {
     "Sale Report",
     "All Transactions",
     "Party Statement",
+    "Cash flow",
   ],
   actions: ["Add Sale", "Add Purchase", "Add Party", "Add Item"],
   widgets: [],

@@ -500,6 +500,222 @@ router.get("/:id", async (req, res) => {
   }
 });
 
+const bulkUpdateFields = {
+  itemName: { column: "name", kind: "text", maxLength: 255 },
+  hsn: { column: "hsn_code", kind: "nullableText", maxLength: 20 },
+  category: { column: "category", kind: "category", maxLength: 100 },
+  subCategory: { column: "sub_category", kind: "nullableText", maxLength: 100 },
+  itemCode: { column: "item_code", kind: "nullableText", maxLength: 100 },
+  barcode: { column: "barcode", kind: "nullableText", maxLength: 100 },
+  itemType: { column: "item_type", kind: "itemType" },
+  unit: { column: "unit", kind: "requiredText", maxLength: 50 },
+  salePrice: { column: "sale_price", kind: "decimal" },
+  saleTaxMode: { column: "sale_tax_mode", kind: "taxMode" },
+  purchasePrice: { column: "purchase_price", kind: "decimal" },
+  purchaseTaxMode: { column: "purchase_tax_mode", kind: "taxMode" },
+  discount: { column: "discount", kind: "decimal" },
+  discountType: { column: "discount_type", kind: "discountType" },
+  taxRate: { column: "tax_rate", kind: "taxRate" },
+  openingQuantity: { column: "opening_stock", kind: "openingQuantity" },
+  atPrice: { column: "at_price", kind: "decimal" },
+  asOfDate: { column: "as_of_date", kind: "date" },
+  location: { column: "location", kind: "nullableText", maxLength: 255 },
+  minimumStock: { column: "min_stock", kind: "decimal" },
+  description: { column: "description", kind: "description" },
+  isActive: { column: "is_active", kind: "active" },
+};
+
+function normalizeBulkUpdateValue(field, value) {
+  const spec = bulkUpdateFields[field];
+  if (!spec) throw Object.assign(new Error("Choose a supported item field."), { status: 400 });
+  if (value === null || value === undefined || (typeof value !== "string" && typeof value !== "number")) {
+    throw Object.assign(new Error("A valid new value is required."), { status: 400 });
+  }
+
+  const raw = String(value).trim();
+  if (spec.kind === "text" || spec.kind === "requiredText") {
+    if (!raw) throw Object.assign(new Error("This field cannot be blank."), { status: 400 });
+    if (raw.length > spec.maxLength) throw Object.assign(new Error(`Value must be ${spec.maxLength} characters or fewer.`), { status: 400 });
+    return raw;
+  }
+  if (spec.kind === "nullableText") {
+    if (raw.length > spec.maxLength) throw Object.assign(new Error(`Value must be ${spec.maxLength} characters or fewer.`), { status: 400 });
+    return raw || null;
+  }
+  if (spec.kind === "category") {
+    if (raw.length > spec.maxLength) throw Object.assign(new Error(`Value must be ${spec.maxLength} characters or fewer.`), { status: 400 });
+    return raw || "General";
+  }
+  if (spec.kind === "taxMode") {
+    if (raw !== "With Tax" && raw !== "Without Tax") {
+      throw Object.assign(new Error("Tax mode must be With Tax or Without Tax."), { status: 400 });
+    }
+    return raw;
+  }
+  if (spec.kind === "discountType") {
+    if (raw !== "Percentage" && raw !== "Flat Amount") {
+      throw Object.assign(new Error("Discount type must be Percentage or Flat Amount."), { status: 400 });
+    }
+    return raw;
+  }
+  if (spec.kind === "itemType") {
+    if (raw !== "product" && raw !== "service") {
+      throw Object.assign(new Error("Item Type must be Product or Service."), { status: 400 });
+    }
+    return raw;
+  }
+  if (spec.kind === "active") {
+    if (raw !== "Active" && raw !== "Inactive") {
+      throw Object.assign(new Error("Active Status must be Active or Inactive."), { status: 400 });
+    }
+    return raw === "Active" ? 1 : 0;
+  }
+  if (spec.kind === "description") {
+    if (Buffer.byteLength(raw, "utf8") > 65535) {
+      throw Object.assign(new Error("Description is too long for the database field."), { status: 400 });
+    }
+    return raw || null;
+  }
+  if (spec.kind === "date") {
+    if (!raw) return null;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(raw) || Number.isNaN(Date.parse(`${raw}T00:00:00Z`)) || new Date(`${raw}T00:00:00Z`).toISOString().slice(0, 10) !== raw) {
+      throw Object.assign(new Error("Date must be a valid YYYY-MM-DD date."), { status: 400 });
+    }
+    return raw;
+  }
+  if (spec.kind === "taxRate") {
+    const acceptedRates = new Map([
+      ["None", 0], ["Exempt", 0], ["GST 0%", 0], ["IGST 0%", 0],
+      ["GST 5%", 5], ["IGST 5%", 5], ["GST 12%", 12], ["IGST 12%", 12],
+      ["GST 18%", 18], ["IGST 18%", 18], ["GST 28%", 28], ["IGST 28%", 28],
+      ["GST 40%", 40], ["IGST 40%", 40],
+    ]);
+    if (!acceptedRates.has(raw)) throw Object.assign(new Error("Choose a supported tax rate."), { status: 400 });
+    return acceptedRates.get(raw);
+  }
+
+  if (spec.kind === "decimal" || spec.kind === "openingQuantity") {
+    if (!raw) return 0;
+    if (!/^\d+(?:\.\d{1,2})?$/.test(raw)) {
+      throw Object.assign(new Error("Enter a non-negative number with at most two decimal places."), { status: 400 });
+    }
+    const number = Number(raw);
+    if (!Number.isFinite(number) || number > 9999999999.99) {
+      throw Object.assign(new Error("Number is outside the supported range."), { status: 400 });
+    }
+    return number;
+  }
+  throw Object.assign(new Error("This field is not supported for bulk updates."), { status: 400 });
+}
+
+/**
+ * POST /api/items/bulk-update
+ * Atomically updates a supported field on existing items owned by the authenticated business.
+ */
+router.post("/bulk-update", async (req, res) => {
+  if (!req.user?.businessId) {
+    return res.status(401).json({ success: false, message: "Authentication is required for bulk item updates." });
+  }
+
+  let conn;
+  try {
+    const businessId = businessIdFromRequest(req);
+    const { itemIds, field, value } = req.body || {};
+    if (!Array.isArray(itemIds) || itemIds.length < 1 || itemIds.length > 5000) {
+      throw Object.assign(new Error("Select between 1 and 5000 existing items."), { status: 400 });
+    }
+    if (itemIds.some((id) => typeof id !== "string" || !id.trim() || id.length > 64)) {
+      throw Object.assign(new Error("Every item ID must be a non-empty ID of 64 characters or fewer."), { status: 400 });
+    }
+    const normalizedIds = itemIds.map((id) => id.trim());
+    if (new Set(normalizedIds.map((id) => id.toLowerCase())).size !== normalizedIds.length) {
+      throw Object.assign(new Error("Duplicate item IDs are not allowed."), { status: 400 });
+    }
+    const fieldSpec = bulkUpdateFields[field];
+    const normalizedValue = normalizeBulkUpdateValue(field, value);
+    if (field === "itemName" && normalizedIds.length > 1) {
+      throw Object.assign(new Error("Item Name can only be bulk changed for one item at a time."), { status: 400 });
+    }
+    if ((field === "itemCode" || field === "barcode") && normalizedValue && normalizedIds.length > 1) {
+      const label = field === "itemCode" ? "Item Code" : "Barcode";
+      throw Object.assign(new Error(`The same ${label} cannot be assigned to multiple items.`), { status: 400 });
+    }
+
+    await ensureExtraItemColumns();
+    conn = await pool.getConnection();
+    await conn.beginTransaction();
+
+    const placeholders = normalizedIds.map(() => "?").join(",");
+    const [items] = await conn.query(
+      `SELECT id, is_batch_tracked, is_serial_tracked, opening_stock, current_stock
+       FROM inventory_items
+       WHERE business_id = ? AND id IN (${placeholders})
+       FOR UPDATE`,
+      [businessId, ...normalizedIds]
+    );
+    if (items.length !== normalizedIds.length) {
+      throw Object.assign(new Error("One or more selected items were not found for this business. No items were changed."), { status: 404 });
+    }
+
+    if ((field === "itemName" || field === "itemCode" || field === "barcode") && normalizedValue) {
+      const uniqueColumn = field === "itemName" ? "name" : field === "itemCode" ? "item_code" : "barcode";
+      const [conflicts] = await conn.query(
+        `SELECT id FROM inventory_items
+         WHERE business_id = ? AND LOWER(TRIM(${uniqueColumn})) = LOWER(?)
+           AND id NOT IN (${placeholders})
+         LIMIT 1 FOR UPDATE`,
+        [businessId, normalizedValue, ...normalizedIds]
+      );
+      if (conflicts.length) {
+        const label = field === "itemName" ? "Item Name" : field === "itemCode" ? "Item Code" : "Barcode";
+        throw Object.assign(new Error(`An item with this ${label} already exists for this business.`), { status: 409 });
+      }
+    }
+
+    if (field === "openingQuantity") {
+      const [batchRows] = await conn.query(
+        `SELECT item_id FROM item_batches
+         WHERE business_id = ? AND item_id IN (${placeholders})
+         FOR UPDATE`,
+        [businessId, ...normalizedIds]
+      );
+      const hasTrackedStock = items.some((item) => Boolean(item.is_batch_tracked) || Boolean(item.is_serial_tracked)) || batchRows.length > 0;
+      if (hasTrackedStock) {
+        throw Object.assign(new Error("Opening quantity cannot be bulk changed for batch or serial tracked items. Update their stock details individually."), { status: 400 });
+      }
+    }
+
+    const setClause = field === "openingQuantity"
+      ? "current_stock = current_stock + (? - opening_stock), opening_stock = ?, updated_at = CURRENT_TIMESTAMP"
+      : `${fieldSpec.column} = ?, updated_at = CURRENT_TIMESTAMP`;
+    const updateValues = field === "openingQuantity"
+      ? [normalizedValue, normalizedValue]
+      : [normalizedValue];
+    await conn.query(
+      `UPDATE inventory_items SET ${setClause}
+       WHERE business_id = ? AND id IN (${placeholders})`,
+      [...updateValues, businessId, ...normalizedIds]
+    );
+
+    await conn.commit();
+    return res.json({
+      success: true,
+      data: { updatedCount: normalizedIds.length, itemIds: normalizedIds },
+      message: `${normalizedIds.length} item update(s) committed successfully.`,
+    });
+  } catch (error) {
+    if (conn) {
+      try { await conn.rollback(); } catch { /* Preserve the operation error. */ }
+    }
+    return res.status(error.status || 500).json({
+      success: false,
+      message: error.message || "Bulk item update failed. No items were changed.",
+    });
+  } finally {
+    conn?.release();
+  }
+});
+
 /**
  * POST /api/items
  * Atomically saves an item and its batch rows in pure SQL columns

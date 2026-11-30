@@ -4,10 +4,45 @@ import { FiAlertCircle, FiCheckCircle, FiDownload, FiTrash2, FiUpload } from "re
 import * as XLSX from "xlsx";
 import Button from "../../components/Common/Button";
 import Card from "../../components/Common/Card";
-import { loadBusinessParties, saveBusinessParty } from "../../services/businessRecords";
+import { partiesDb } from "../../services/databaseRepository.js";
+import { isDatabaseMode } from "../../services/dataStorageConfig.js";
+import { notifyBusinessDataChanged } from "../../services/businessDataChanged.js";
+import { fetchImportParties, importPartiesBatch } from "../../services/partyImportApi.js";
+import { hasExcelWorkbookSignature, normalizePartyImportHeader } from "../../utils/partyImportUtils.js";
+import { validateGstin } from "../../utils/gstinUtils.js";
+import { gstTypes } from "../../constants/partiesData.js";
+import { getActiveBusinessId } from "../../config/businessConfig.js";
 
 // Max file size: 5 MB
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
+const IMPORT_REQUEST_STORAGE_KEY = "ledgerly:partyImportRequest.v1";
+
+function readPendingRequestId(fileMeta) {
+  if (!fileMeta) return "";
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(IMPORT_REQUEST_STORAGE_KEY) || "null");
+    return saved?.businessId === getActiveBusinessId()
+      && saved?.fileName === fileMeta.name
+      && saved?.fileSize === fileMeta.size
+      && saved?.lastModified === fileMeta.lastModified
+      ? saved.requestId || ""
+      : "";
+  } catch { return ""; }
+}
+
+function writePendingRequestId(requestId, fileMeta) {
+  if (!fileMeta) return;
+  try {
+    sessionStorage.setItem(IMPORT_REQUEST_STORAGE_KEY, JSON.stringify({
+      requestId, businessId: getActiveBusinessId(), fileName: fileMeta.name,
+      fileSize: fileMeta.size, lastModified: fileMeta.lastModified,
+    }));
+  } catch { /* Keep the in-memory retry identity when session storage is unavailable. */ }
+}
+
+function clearPendingRequestId() {
+  try { sessionStorage.removeItem(IMPORT_REQUEST_STORAGE_KEY); } catch { /* Storage is optional. */ }
+}
 
 const columns = [
   ["partyName", "Party Name", true],
@@ -28,19 +63,16 @@ const columns = [
 
 // Known GST type values accepted by the backend.
 const GST_TYPES = new Map([
-  ["registered", "Registered - Regular"],
-  ["registeredregular", "Registered - Regular"],
-  ["regular", "Registered - Regular"],
-  ["registeredcomposition", "Registered - Composition"],
-  ["composition", "Registered - Composition"],
-  ["unregistered", "Unregistered"],
-  ["consumer", "Consumer"],
-  ["overseas", "Overseas"],
-  ["sez", "SEZ"],
-  ["deemed", "Deemed Exports - SEZ"],
-  ["nilrated", "Nil Rated"],
-  ["exempt", "Exempt"],
-  ["exportwithigst", "Export With IGST"],
+  ["registered", "Registered Business - Regular"],
+  ["registeredregular", "Registered Business - Regular"],
+  ["registeredbusinessregular", "Registered Business - Regular"],
+  ["regular", "Registered Business - Regular"],
+  ["registeredcomposition", "Registered Business - Composition"],
+  ["registeredbusinesscomposition", "Registered Business - Composition"],
+  ["composition", "Registered Business - Composition"],
+  ["unregistered", "Unregistered / Consumer"],
+  ["consumer", "Unregistered / Consumer"],
+  ["unregisteredconsumer", "Unregistered / Consumer"],
 ]);
 
 // Known party type values.
@@ -51,6 +83,8 @@ const PARTY_TYPES = new Map([
   ["supplier", "supplier"],
   ["vendor", "supplier"],
   ["creditor", "supplier"],
+  ["both", "both"],
+  ["customerandsupplier", "both"],
 ]);
 
 // Known balance type values.
@@ -64,7 +98,35 @@ const BALANCE_TYPES = new Map([
 ]);
 
 const normalized = (value) => String(value ?? "").trim();
-const headerKey = (value) => normalized(value).toLowerCase().replace(/[^a-z0-9]/g, "");
+const sameMoney = (left, right) => Number(left || 0) === Number(right || 0);
+
+function importedPartyMatches(saved, expected) {
+  return String(saved.id) === String(expected.id)
+    && normalized(saved.partyName || saved.name || saved.party_name) === normalized(expected.partyName)
+    && String(saved.partyType || saved.party_type) === String(expected.partyType)
+    && normalized(saved.gstType || saved.gst_type) === normalized(expected.gstType)
+    && normalized(saved.partyGroup || saved.group || saved.party_group) === normalized(expected.partyGroup || expected.group)
+    && normalized(saved.pan).toUpperCase() === normalized(expected.pan).toUpperCase()
+    && normalized(saved.phone) === normalized(expected.phone)
+    && normalized(saved.email).toLowerCase() === normalized(expected.email).toLowerCase()
+    && normalized(saved.gstin).toUpperCase() === normalized(expected.gstin).toUpperCase()
+    && sameMoney(saved.openingBalance ?? saved.opening_balance, expected.openingBalance)
+    && sameMoney(saved.currentBalance ?? saved.current_balance, expected.currentBalance)
+    && String(saved.balanceType || saved.balance_type).replace(/-/g, "_") === String(expected.balanceType).replace(/-/g, "_")
+    && String(saved.asOfDate || saved.as_of_date || "") === String(expected.asOfDate || "")
+    && sameMoney(saved.creditLimit ?? saved.credit_limit, expected.creditLimit)
+    && normalized(saved.creditLimitType || saved.credit_limit_type) === normalized(expected.creditLimitType)
+    && normalized(saved.billingAddress || saved.billingStreet || saved.billing_street) === normalized(expected.billingStreet)
+    && normalized(saved.city || saved.billingCity || saved.billing_city) === normalized(expected.billingCity)
+    && normalized(saved.state || saved.billingState || saved.billing_state) === normalized(expected.billingState)
+    && normalized(saved.pincode || saved.billingPincode || saved.billing_pincode) === normalized(expected.billingPincode)
+    && normalized(saved.shippingAddress || saved.shippingStreet || saved.shipping_street) === normalized(expected.shippingStreet)
+    && normalized(saved.shippingCity || saved.shipping_city) === normalized(expected.shippingCity)
+    && normalized(saved.shippingState || saved.shipping_state) === normalized(expected.shippingState)
+    && normalized(saved.shippingPincode || saved.shipping_pincode) === normalized(expected.shippingPincode);
+}
+// Required template headings use a trailing asterisk (for example, "Party Name *").
+const headerKey = normalizePartyImportHeader;
 
 const fieldAliases = {
   partyName: ["party name", "name", "customer name", "supplier name", "vendor name", "business name", "contact name"],
@@ -142,9 +204,12 @@ function parseDate(raw) {
         [, d, , y] = m;
         mo = months[m[2].toLowerCase().slice(0, 3)] || 0;
       }
-      const date = new Date(`${y}-${String(Number(mo)).padStart(2, "0")}-${String(Number(d)).padStart(2, "0")}`);
-      if (!Number.isNaN(date.getTime())) {
-        return date.toISOString().slice(0, 10);
+      const year = Number(y);
+      const month = Number(mo);
+      const day = Number(d);
+      const date = new Date(Date.UTC(year, month - 1, day));
+      if (month >= 1 && month <= 12 && day >= 1 && date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day) {
+        return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
       }
     }
   }
@@ -158,58 +223,94 @@ function normaliseRow(party) {
   // partyName
   party.partyName = normalized(party.partyName);
   if (!party.partyName) errors.push("Party Name is required");
+  if (party.partyName.length > 255) errors.push("Party Name must be 255 characters or fewer");
 
-  // partyType — normalise to "customer" | "supplier" | ""
+  // partyType — normalise to a supported backend type; blank defaults to customer.
   const ptKey = normalized(party.partyType).toLowerCase().replace(/[^a-z]/g, "");
-  party.partyType = PARTY_TYPES.get(ptKey) ?? "";
+  const rawPartyType = normalized(party.partyType);
+  party.partyType = PARTY_TYPES.get(ptKey) ?? (rawPartyType ? "" : "customer");
+  if (rawPartyType && !party.partyType) errors.push("Party Type must be customer, supplier, or a supported alias");
 
   // phone — strip non-digits for display/dedup but store formatted
   party.phone = normalized(party.phone);
+  if (party.phone.length > 32) errors.push("Phone must be 32 characters or fewer");
+  const phoneDigits = party.phone.replace(/\D/g, "");
+  if (party.phone && (!/^[+()\d.\-\s]+$/.test(party.phone) || phoneDigits.length < 5)) errors.push("Phone must contain at least 5 digits and use supported phone characters");
 
   // email — lowercase
   party.email = normalized(party.email).toLowerCase();
+  if (party.email.length > 191) errors.push("Email must be 191 characters or fewer");
+  if (party.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(party.email)) errors.push("Email address is invalid");
 
   // gstin — uppercase
   party.gstin = normalized(party.gstin).toUpperCase();
+  if (party.gstin.length > 32) errors.push("GSTIN must be 32 characters or fewer");
+  if (party.gstin) {
+    const gstinResult = validateGstin(party.gstin, { required: false });
+    if (!gstinResult.valid) errors.push(gstinResult.error);
+  }
 
   // gstType — normalise to known values
   const gtKey = normalized(party.gstType).toLowerCase().replace(/[^a-z]/g, "");
-  party.gstType = GST_TYPES.get(gtKey) ?? normalized(party.gstType);
+  party.gstType = (GST_TYPES.get(gtKey) ?? normalized(party.gstType)) || "Unregistered / Consumer";
+  if (party.gstType && !gstTypes.includes(party.gstType)) errors.push("GST Type must be one of the supported application values");
+  if (party.gstin && (!party.gstType || party.gstType === "Unregistered / Consumer")) errors.push("A GSTIN requires a registered GST Type");
 
   // state — trim only
   party.state = normalized(party.state);
 
   // openingBalance — numeric string or omit
   const balRaw = normalized(party.openingBalance).replace(/[₹,]/g, "");
-  const balNum = parseFloat(balRaw);
-  party.openingBalance = Number.isFinite(balNum) ? String(Math.abs(balNum)) : "";
+  const balNum = Number(balRaw);
+  party.openingBalance = balRaw && Number.isFinite(balNum) ? String(balNum) : "";
+  if (balRaw && (!Number.isFinite(balNum) || !/^\d{1,10}(\.\d{1,2})?$/.test(balRaw))) {
+    errors.push("Opening Balance must be a valid amount with up to 2 decimal places");
+  }
 
   // openingBalanceType — normalise to "to-pay" | "to-receive" | ""
   const btKey = normalized(party.openingBalanceType).toLowerCase().replace(/[^a-z]/g, "");
   party.openingBalanceType = BALANCE_TYPES.get(btKey) ?? normalized(party.openingBalanceType);
+  if (!party.openingBalanceType) party.openingBalanceType = party.partyType === "supplier" ? "to-pay" : "to-receive";
+  if (party.openingBalanceType && !["to-pay", "to-receive"].includes(party.openingBalanceType)) errors.push("Opening Balance Type must be To Pay or To Receive");
 
   // asOfDate — parse to YYYY-MM-DD
-  party.asOfDate = parseDate(party.asOfDate);
+  const rawDate = normalized(party.asOfDate);
+  party.asOfDate = parseDate(rawDate);
+  if (rawDate && !party.asOfDate) errors.push("As Of Date is not a supported valid date");
 
   // creditLimit — numeric or omit
   const clRaw = normalized(party.creditLimit).replace(/[₹,]/g, "");
-  const clNum = parseFloat(clRaw);
-  party.creditLimit = Number.isFinite(clNum) ? String(clNum) : "";
+  const clNum = Number(clRaw);
+  party.creditLimit = clRaw && Number.isFinite(clNum) ? String(clNum) : "";
+  if (clRaw && (!Number.isFinite(clNum) || !/^\d{1,10}(\.\d{1,2})?$/.test(clRaw))) {
+    errors.push("Credit Limit must be a valid amount with up to 2 decimal places");
+  }
 
   // creditLimitType — trim
-  party.creditLimitType = normalized(party.creditLimitType);
+  const creditLimitKey = normalized(party.creditLimitType).toLowerCase().replace(/[^a-z]/g, "");
+  party.creditLimitType = creditLimitKey === "customlimit" ? "custom-limit" : creditLimitKey === "nolimit" ? "no-limit" : (normalized(party.creditLimitType) || "no-limit");
+  if (party.creditLimitType && !["no-limit", "custom-limit"].includes(party.creditLimitType)) errors.push("Credit Limit Type must be no-limit or custom-limit");
 
   return errors;
 }
 
 // Parses rows.
-function parseRows(rows) {
+function parseRows(rows, worksheet) {
   if (!rows.length) throw new Error("The spreadsheet is empty.");
   const { indexes, mapping } = resolveColumnMappings(rows[0]);
-  const parsedRows = rows.slice(1).filter((row) => row.some((value) => normalized(value))).map((row, index) => {
+  const parsedRows = rows.slice(1).flatMap((row, index) => {
+    if (!row.some((value) => normalized(value))) return [];
     const party = {};
     indexes.forEach(({ key, index: columnIndex }) => { party[key] = columnIndex < 0 ? "" : normalized(row[columnIndex]); });
-    return { rowNumber: index + 2, ...party };
+    const warnings = [];
+    for (const key of ["phone", "gstin"]) {
+      const columnIndex = indexes.find((entry) => entry.key === key)?.index ?? -1;
+      if (columnIndex >= 0) {
+        const cell = worksheet?.[XLSX.utils.encode_cell({ r: index + 1, c: columnIndex })];
+        if (cell?.t === "n") warnings.push(`Possible identifier formatting issue: ${key === "phone" ? "Phone" : "GSTIN"} is stored as a number; Excel may already have removed leading zeros. Store identifiers as text.`);
+      }
+    }
+    return [{ rowNumber: index + 2, ...party, warnings }];
   });
   return { rows: parsedRows, mapping };
 }
@@ -217,7 +318,9 @@ function parseRows(rows) {
 // Validates and normalises rows.
 function validateRows(rows) {
   const seenNames = new Set();
-  const seenContacts = new Set();
+  const seenPhones = new Set();
+  const seenEmails = new Set();
+  const seenGstins = new Set();
   return rows.map((row) => {
     const errors = normaliseRow(row);
 
@@ -233,17 +336,13 @@ function validateRows(rows) {
         seenNames.add(nameKey);
       }
 
-      // Dedup by contact (phone or email) only when present
-      if (phone || email) {
-        const contactKey = phone || email;
-        if (seenContacts.has(contactKey)) {
-          if (!errors.includes("Duplicate party in this file")) {
-            errors.push("Duplicate party in this file (same phone/email)");
-          }
-        } else {
-          seenContacts.add(contactKey);
-        }
+      const gstin = normalized(row.gstin).toUpperCase();
+      if ((phone && seenPhones.has(phone)) || (email && seenEmails.has(email)) || (gstin && seenGstins.has(gstin))) {
+        row.warnings = [...(row.warnings || []), "Possible match: this phone, email, or GSTIN is also used by another row. Shared contacts are allowed; verify before importing."];
       }
+      if (phone) seenPhones.add(phone);
+      if (email) seenEmails.add(email);
+      if (gstin) seenGstins.add(gstin);
     }
 
     return { ...row, errors };
@@ -259,6 +358,10 @@ function ImportParties() {
   const [fileError, setFileError] = useState("");
   const [status, setStatus] = useState({ type: "", message: "" });
   const [saving, setSaving] = useState(false);
+  const [parsing, setParsing] = useState(false);
+  const [workbookNotice, setWorkbookNotice] = useState("");
+  const [fileMeta, setFileMeta] = useState(null);
+  const pendingImportRef = useRef(null);
 
   // Downloads template.
   const downloadTemplate = () => {
@@ -280,8 +383,12 @@ function ImportParties() {
     if (!file) return;
     setFileError("");
     setStatus({ type: "", message: "" });
+    setFileName("");
     setRows([]);
     setColumnMapping([]);
+    setWorkbookNotice("");
+    setFileMeta({ name: file.name, size: file.size, lastModified: file.lastModified });
+    pendingImportRef.current = null;
     if (!/\.(xlsx|xls)$/i.test(file.name)) {
       setFileError("Choose an .xls or .xlsx party spreadsheet.");
       return;
@@ -290,16 +397,29 @@ function ImportParties() {
       setFileError(`File is too large (${(file.size / (1024 * 1024)).toFixed(1)} MB). Maximum allowed size is 5 MB.`);
       return;
     }
+    setParsing(true);
     try {
-      const workbook = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: false });
+      const buffer = await file.arrayBuffer();
+      if (!hasExcelWorkbookSignature(buffer, file.name)) {
+        throw new Error("The file contents do not match a supported .xls or .xlsx workbook.");
+      }
+      const workbook = XLSX.read(buffer, { type: "array", cellDates: false });
+      if (workbook.SheetNames.length > 1) {
+        setWorkbookNotice(`Only the first worksheet, “${workbook.SheetNames[0]}”, will be imported. Other worksheets are ignored.`);
+      }
       const sheet = workbook.Sheets[workbook.SheetNames[0]];
       if (!sheet) throw new Error("The workbook does not contain a worksheet.");
-      const parsed = parseRows(XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "", raw: false }));
+      if (Object.entries(sheet).some(([address, cell]) => !address.startsWith("!") && cell?.f)) {
+        throw new Error("This worksheet contains formulas. Replace formula cells with their final values before importing.");
+      }
+      const parsed = parseRows(XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "", raw: false }), sheet);
       setRows(validateRows(parsed.rows));
       setColumnMapping(parsed.mapping);
       setFileName(file.name);
     } catch (error) {
       setFileError(error.message || "Could not read this spreadsheet.");
+    } finally {
+      setParsing(false);
     }
   };
 
@@ -313,62 +433,107 @@ function ImportParties() {
     setSaving(true);
     setStatus({ type: "", message: "" });
     try {
-      const existing = await loadBusinessParties();
+      if (!isDatabaseMode()) throw new Error("Import Parties requires Database mode. No records were imported.");
+      const retryRequestId = pendingImportRef.current?.requestId || readPendingRequestId(fileMeta);
+      const existing = retryRequestId ? [] : await fetchImportParties();
       const existingNames = new Set(
         existing
           .map((p) => normalized(p.partyName || p.name || p.party_name).toLowerCase().replace(/\s+/g, " "))
           .filter(Boolean)
       );
-      const existingContacts = new Set(
-        existing.flatMap((p) => {
-          const ph = String(p.phone || "").replace(/\D/g, "");
-          const em = normalized(p.email).toLowerCase();
-          return [ph, em].filter(Boolean);
-        })
-      );
-      let imported = 0;
+      const existingPhones = new Set(existing.map((p) => String(p.phone || "").replace(/\D/g, "")).filter(Boolean));
+      const existingEmails = new Set(existing.map((p) => normalized(p.email).toLowerCase()).filter(Boolean));
+      const existingGstins = new Set(existing.map((p) => normalized(p.gstin).toUpperCase()).filter(Boolean));
       let duplicates = 0;
-      let failed = 0;
+      let possibleMatches = validRows.filter((row) => row.warnings?.some((warning) => warning.startsWith("Possible match:"))).length;
+      const importableRows = [];
       for (const row of validRows) {
+        row.importError = "";
+        row.warnings = row.warnings || [];
         const nameKey = normalized(row.partyName).toLowerCase().replace(/\s+/g, " ");
         const phone = row.phone.replace(/\D/g, "");
-        const email = row.email;
-        const isDuplicate =
-          existingNames.has(nameKey) ||
-          (phone && existingContacts.has(phone)) ||
-          (email && existingContacts.has(email));
-
-        if (isDuplicate) {
+        const email = normalized(row.email).toLowerCase();
+        const gstin = normalized(row.gstin).toUpperCase();
+        if (existingNames.has(nameKey)) {
           duplicates += 1;
+          row.importError = "Definite duplicate: a party with this name already exists in this business.";
           continue;
         }
-        try {
-          const party = { ...row };
-          delete party.rowNumber;
-          delete party.errors;
-
-          // Omit blank numeric / date fields so backend defaults apply.
-          if (!party.openingBalance) delete party.openingBalance;
-          if (!party.openingBalanceType) delete party.openingBalanceType;
-          if (!party.asOfDate) delete party.asOfDate;
-          if (!party.creditLimit) delete party.creditLimit;
-          if (!party.creditLimitType) delete party.creditLimitType;
-          if (!party.partyType) delete party.partyType;
-
-          await saveBusinessParty({ ...party, id: undefined });
-          existingNames.add(nameKey);
-          if (phone) existingContacts.add(phone);
-          if (email) existingContacts.add(email);
-          imported += 1;
-        } catch {
-          failed += 1;
+        if ((phone && existingPhones.has(phone)) || (email && existingEmails.has(email)) || (gstin && existingGstins.has(gstin))) {
+          const warning = "Possible match: another party shares this phone, email, or GSTIN. Shared contacts are allowed; verify before importing.";
+          if (!row.warnings.includes(warning)) {
+            possibleMatches += 1;
+            row.warnings.push(warning);
+          }
         }
+        importableRows.push(row);
       }
-      const invalidCount = rows.length - validRows.length;
+      if (pendingImportRef.current) {
+        importableRows.splice(0, importableRows.length, ...pendingImportRef.current.sourceRows);
+        possibleMatches = pendingImportRef.current.possibleMatches;
+      }
+      if (!importableRows.length) {
+        setRows([...rows]);
+        setStatus({ type: "error", message: `Imported 0 parties. Skipped: ${rows.length - validRows.length} invalid, ${duplicates} duplicate, 0 database failures.` });
+        return;
+      }
+
+      if (!pendingImportRef.current) {
+        const requestId = retryRequestId || crypto.randomUUID();
+        const payloadRows = importableRows.map((row) => {
+          const party = { ...row };
+          ["errors", "warnings", "importError"].forEach((key) => delete party[key]);
+          return party;
+        });
+        pendingImportRef.current = { requestId, rows: payloadRows, sourceRows: importableRows, possibleMatches };
+        writePendingRequestId(requestId, fileMeta);
+      }
+      const { requestId, rows: payloadRows, sourceRows } = pendingImportRef.current;
+      let response;
+      try {
+        response = await importPartiesBatch(requestId, payloadRows);
+      } catch (error) {
+        const rowErrors = error.payload?.rows || [];
+        for (const result of rowErrors) {
+          const source = rows.find((row) => row.rowNumber === result.rowNumber);
+          if (source) source.importError = result.errors.join(" ");
+        }
+        if (error.status >= 400 && error.status < 500) {
+          pendingImportRef.current = null;
+          clearPendingRequestId();
+        }
+        if (!rowErrors.length) sourceRows.forEach((row) => { row.importError = error.message || "The import request failed."; });
+        setRows([...rows]);
+        setStatus({ type: "error", message: `${error.message || "Import failed."} No rows were reported as successfully imported. Retry the same request if the network response was uncertain.` });
+        return;
+      }
+
+      const imported = Number(response?.importedCount || 0);
+      let verificationMessage = "";
+      try {
+        const savedParties = await partiesDb.listAll({ throwOnError: true });
+        const savedById = new Map(savedParties.map((party) => [String(party.id), party]));
+        const expectedParties = Array.isArray(response?.parties) ? response.parties : [];
+        const verified = expectedParties.filter((expected) => {
+          const saved = savedById.get(String(expected.id));
+          return saved && importedPartyMatches(saved, expected);
+        }).length;
+        if (verified !== imported) verificationMessage = ` API confirmed ${imported} saved, but the follow-up fetch found ${verified}. Retry verification before starting another import.`;
+        else notifyBusinessDataChanged();
+      } catch {
+        verificationMessage = ` API confirmed ${imported} saved, but the follow-up database verification failed. Retry this same import to safely retrieve its result.`;
+      }
+      setRows([...rows]);
+      const fileDuplicates = rows.filter((row) => row.errors.some((message) => message.includes("Duplicate party in this file"))).length;
+      const invalidCount = rows.filter((row) => row.errors.length && !row.errors.some((message) => message.includes("Duplicate party in this file"))).length;
       setStatus({
-        type: imported > 0 ? "success" : "error",
-        message: `Imported ${imported} part${imported === 1 ? "y" : "ies"}. Skipped: ${invalidCount} invalid, ${duplicates} duplicate${duplicates === 1 ? "" : "s"}${failed ? `, ${failed} failed` : ""}.`,
+        type: !verificationMessage ? "success" : "error",
+        message: `Total ${rows.length}. Imported ${imported}. Skipped ${duplicates + fileDuplicates} definite duplicates (${duplicates} existing, ${fileDuplicates} in file), ${invalidCount} validation failures, ${possibleMatches} possible matches allowed, 0 database failures.${verificationMessage}`,
       });
+      if (!verificationMessage) {
+        pendingImportRef.current = null;
+        clearPendingRequestId();
+      }
     } catch (error) {
       setStatus({ type: "error", message: `Import stopped before saving because parties could not be checked: ${error.message}` });
     } finally {
@@ -387,12 +552,12 @@ function ImportParties() {
         <div className="grid gap-5 lg:grid-cols-2">
           <Card className="p-5">
             <h2 className="text-lg font-bold text-slate-800">Download Excel Template</h2>
-            <p className="mt-2 text-sm text-slate-500">Use the template columns for supported party fields. <strong>Party Name</strong> is required. An example row is included.</p>
+            <p className="mt-2 text-sm text-slate-500">Party Name is required. Party Type accepts customer, supplier, or both. Enter opening balances as positive amounts and choose To Pay or To Receive; use YYYY-MM-DD dates. Format phone numbers and GSTINs as text in Excel to preserve leading zeros.</p>
             <Button onClick={downloadTemplate} className="mt-5 bg-[#1A1F71] text-white hover:bg-[#14185D]"><FiDownload /> Download Template</Button>
           </Card>
           <Card className="p-5">
             <h2 className="text-lg font-bold text-slate-800">Upload your .xls / .xlsx file</h2>
-            <p className="mt-2 text-sm text-slate-500">Drag a party spreadsheet here or browse for a file (max 5 MB).</p>
+            <p className="mt-2 text-sm text-slate-500">Drag a party spreadsheet here or browse for a file (max 5 MB). The workbook’s first worksheet is imported.</p>
             <div onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); chooseFile(event.dataTransfer.files?.[0]); }} className="mt-4 rounded-lg border-2 border-dashed border-slate-300 bg-slate-50 p-7 text-center">
               <FiUpload className="mx-auto h-8 w-8 text-slate-400" />
               <Button onClick={() => inputRef.current?.click()} className="mt-3 border border-slate-300 text-slate-700 hover:bg-white">Browse</Button>
@@ -401,6 +566,8 @@ function ImportParties() {
             {fileName && <div className="mt-3 flex items-center justify-between rounded bg-slate-100 p-3 text-sm"><span>{fileName}</span><button type="button" aria-label="Remove selected file" onClick={() => { setFileName(""); setRows([]); setFileError(""); setColumnMapping([]); setStatus({ type: "", message: "" }); }} className="text-rose-600"><FiTrash2 /></button></div>}
           </Card>
         </div>
+        {parsing && <p role="status" className="rounded-lg bg-blue-50 p-3 text-sm text-blue-800">Reading and validating spreadsheet…</p>}
+        {workbookNotice && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">{workbookNotice}</p>}
         {fileError && <p role="alert" className="flex gap-2 rounded-lg bg-rose-50 p-3 text-sm text-rose-800"><FiAlertCircle className="mt-0.5 shrink-0" />{fileError}</p>}
         {status.message && (
           <p role={status.type === "error" ? "alert" : "status"} className={`flex gap-2 rounded-lg p-3 text-sm ${status.type === "error" ? "bg-rose-50 text-rose-800" : "bg-emerald-50 text-emerald-800"}`}>
@@ -449,8 +616,8 @@ function ImportParties() {
                           ? `₹${row.openingBalance} (${row.openingBalanceType || "—"})`
                           : "-"}
                       </td>
-                      <td className={`px-5 py-3 ${row.errors.length ? "text-rose-700" : "text-emerald-700"}`}>
-                        {row.errors.length ? row.errors.join("; ") : "Ready"}
+                    <td className={`px-5 py-3 ${row.errors.length || row.importError ? "text-rose-700" : row.warnings?.length ? "text-amber-700" : "text-emerald-700"}`}>
+                        {row.errors.length ? row.errors.join("; ") : row.importError || row.warnings?.join(" ") || "Ready"}
                       </td>
                     </tr>
                   ))}

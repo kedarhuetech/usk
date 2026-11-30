@@ -4,7 +4,7 @@ import { FiCalendar, FiChevronDown, FiFilter, FiMoreVertical, FiPlus, FiPrinter,
 import Button from "../../components/Common/Button";
 import Card from "../../components/Common/Card";
 import { getParties } from "../../services/partiesStorage";
-import { getSaleInvoices, applyPaymentToSaleInvoice } from "../../services/salesStorage";
+import { getSaleInvoices } from "../../services/salesStorage";
 import { getPaymentIns, savePaymentIns } from "../../services/transactionRepository.js";
 import { transactionsDb } from "../../services/databaseRepository.js";
 import { getAppSettings } from "../../services/appSettingsStorage.js";
@@ -19,8 +19,9 @@ import {
 import { toast, ConfirmModal } from "../../components/Common/Toast.jsx";
 import ReportPrintPreviewModal from "../../components/Common/ReportPrintPreviewModal";
 import { notifyBusinessDataChanged } from "../../services/businessDataChanged.js";
+import { calculateInvoiceSettlement } from "../../services/partyBalances.js";
 
-const money = (value) => `₹ ${Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+const money = (value) => value == null ? "Unavailable" : `₹ ${Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 const toIsoDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const today = () => toIsoDate(new Date());
 const formatDate = (value) => value ? new Date(`${value}T00:00:00`).toLocaleDateString("en-GB") : "—";
@@ -44,8 +45,9 @@ function PaymentLinkModal({ isOpen, onClose, partyName, partyId, paymentAmount, 
       })
       .map((inv) => {
         const total = Number(inv.totals?.finalTotal ?? inv.totalAmount ?? inv.total ?? 0);
-        const paid = Number(inv.totals?.received ?? inv.receivedAmount ?? inv.paidAmount ?? 0);
-        const due = Math.max(0, total - paid);
+        const settlement = calculateInvoiceSettlement(inv, { kind: "sale", payments: getPaymentIns() });
+        const paid = settlement.paid;
+        const due = settlement.outstanding;
         return {
           id: inv.id,
           number: inv.invoiceNumber || inv.form?.invoiceNumber || inv.number || "INV-—",
@@ -274,6 +276,7 @@ export default function PaymentIn() {
   const navigate = useNavigate();
   const location = useLocation();
   const [records, setRecords] = useState(readPayments);
+  const [loadError, setLoadError] = useState("");
   const [editor, setEditor] = useState(null);
 
   useEffect(() => {
@@ -309,14 +312,18 @@ export default function PaymentIn() {
     let active = true;
     const fetchRemote = async () => {
       try {
-        const remote = await transactionsDb.listByType("payment_in");
+        const remote = await transactionsDb.listByType("payment_in", { throwOnError: true });
         if (active && Array.isArray(remote)) {
           const normalized = remote.map(normalizePayment);
           setRecords(normalized);
           savePaymentIns(normalized);
+          setLoadError("");
         }
       } catch (err) {
-        console.warn("[PaymentIn] Falling back to local cache:", err?.message);
+        if (active) {
+          setRecords([]);
+          setLoadError(`Payment-In records could not be verified from MySQL: ${err?.message || "Database unavailable."}`);
+        }
       }
     };
     fetchRemote();
@@ -341,8 +348,8 @@ export default function PaymentIn() {
       && (firm === "All Firms" || entry.firm === firm) && (user === "All Users" || entry.user === user)
       && text.includes(search.trim().toLowerCase());
   }).sort((a, b) => (b.date || "").localeCompare(a.date || "")), [records, dateFrom, dateTo, firm, user, search]);
-  const amountTotal = visible.reduce((total, entry) => total + Number(entry.amount || 0), 0);
-  const receivedTotal = visible.reduce((total, entry) => total + Number(entry.received ?? entry.amount ?? 0), 0);
+  const amountTotal = loadError ? null : visible.reduce((total, entry) => total + Number(entry.amount || 0), 0);
+  const receivedTotal = loadError ? null : visible.reduce((total, entry) => total + Number(entry.received ?? entry.amount ?? 0), 0);
 
   const printRecords = useMemo(
     () =>
@@ -378,14 +385,14 @@ export default function PaymentIn() {
   );
 
   const persist = (next) => { setRecords(next); savePaymentIns(next); };
-  const newReceipt = () => setEditor({ mode: "new", entry: { number: String(records.length + 1), date: today(), payments: [blankPayment()], description: "", partyId: "", partyName: "", received: "" } });
+  const newReceipt = () => setEditor({ mode: "new", entry: { id: crypto.randomUUID(), number: String(records.length + 1), date: today(), payments: [blankPayment()], description: "", partyId: "", partyName: "", received: "" } });
   const saveReceipt = async () => {
     const entry = editor.entry;
     if (!entry.partyName.trim()) { toast.error("Select or enter a party."); return; }
     const amount = (entry.payments || []).reduce((sum, payment) => sum + (Number(payment.amount) || 0), 0);
     if (amount <= 0) { toast.error("Enter an amount greater than zero."); return; }
     const now = new Date().toISOString();
-    const paymentId = entry.id || `payment-in-${Date.now()}`;
+    const paymentId = entry.id || crypto.randomUUID();
     const paymentType = [...new Set(entry.payments.map((payment) => payment.type))].join(", ");
     const saved = { ...entry, id: paymentId, amount, received: amount, paymentType, status: entry.linkedInvoiceId ? "Used" : "Unused", firm: entry.firm || "My Company", user: entry.user || "You", createdAt: entry.createdAt || now, updatedAt: now, history: [...(entry.history || []), { action: editor.mode === "edit" ? "Updated receipt" : "Created receipt", at: now }] };
 
@@ -415,20 +422,6 @@ export default function PaymentIn() {
       });
       toast.success(editor.mode === "edit" ? "Receipt updated successfully." : "Payment-In receipt created.");
 
-      // Settle linked sale invoice with exact delta
-      try {
-        const oldLinkedId = editor.mode === "edit" ? editor.entry.linkedInvoiceId : null;
-        const oldAmount = editor.mode === "edit" ? Number(editor.entry.amount ?? editor.entry.received ?? 0) : 0;
-        if (oldLinkedId && oldLinkedId !== saved.linkedInvoiceId) {
-          applyPaymentToSaleInvoice(oldLinkedId, -oldAmount);
-        }
-        if (saved.linkedInvoiceId) {
-          const delta = oldLinkedId === saved.linkedInvoiceId ? (amount - oldAmount) : amount;
-          if (delta !== 0) {
-            applyPaymentToSaleInvoice(saved.linkedInvoiceId, delta);
-          }
-        }
-      } catch {}
     } catch (err) {
       console.error("[PaymentIn MySQL Save Error]", err?.message);
       toast.error(err.message || "Failed to save Payment-In receipt to database.");
@@ -495,11 +488,6 @@ export default function PaymentIn() {
         setConfirmModal((prev) => ({ ...prev, isOpen: false }));
         try {
           await transactionsDb.remove(entry.id);
-          if (entry.linkedInvoiceId) {
-            try {
-              applyPaymentToSaleInvoice(entry.linkedInvoiceId, -Number(entry.amount ?? entry.received ?? 0));
-            } catch {}
-          }
           persist(records.filter((record) => record.id !== entry.id));
           notifyBusinessDataChanged();
           toast.success(`Receipt ${entry.number} deleted.`);
@@ -531,8 +519,9 @@ export default function PaymentIn() {
 
   return <main className="flex h-full min-h-0 flex-col gap-1 bg-slate-100 p-1.5 text-slate-700">
     <header className="flex min-h-[68px] items-center justify-between bg-white px-5"><h1 className="text-2xl font-bold">Payment-In <FiChevronDown className="ml-2 inline h-5 w-5" /></h1><Button onClick={newReceipt} className="rounded-lg bg-blue-600 hover:bg-blue-700 px-5 py-2 text-sm font-semibold text-white shadow-xs transition inline-flex items-center gap-1.5 cursor-pointer"><FiPlus className="h-4 w-4" /> Add Payment-In</Button></header>
+    {loadError && <Card role="alert" className="border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">{loadError} Displayed totals are unavailable until the database can be reached.</Card>}
     <Card className="flex min-h-[88px] flex-wrap items-center gap-3 px-5 py-4"><span className="font-semibold">Filter by:</span><label className="flex h-11 items-center gap-2 rounded-full bg-blue-50 px-4"><select value={preset} onChange={(event) => datePreset(event.target.value)} className="bg-transparent font-medium outline-none">{["This Month", "This Quarter", "This Year", "All Time", "Custom"].map((value) => <option key={value}>{value}</option>)}</select></label><label className="flex h-11 items-center gap-2 rounded-full bg-blue-50 px-4"><FiCalendar /><input aria-label="Date from" type="date" value={dateFrom} onChange={(event) => { setDateFrom(event.target.value); setPreset("Custom"); }} className="w-36 bg-transparent outline-none" /><span>To</span><input aria-label="Date to" type="date" value={dateTo} onChange={(event) => { setDateTo(event.target.value); setPreset("Custom"); }} className="w-36 bg-transparent outline-none" /></label></Card>
-    <Card className="min-h-[150px] p-5"><div className="w-full max-w-md rounded-lg border border-violet-200 bg-violet-50/50 p-4"><div className="flex items-start justify-between"><div><p className="text-base text-slate-500">Total Amount</p><p className="text-2xl font-bold">{money(amountTotal)}</p></div><span className="rounded-full bg-emerald-100 px-3 py-1 text-sm text-emerald-600">{visible.length} receipts ↗</span></div><p className="mt-5 text-slate-500">Received: <b className="text-slate-800">{money(receivedTotal)}</b></p></div></Card>
+    <Card className="min-h-[150px] p-5"><div className="w-full max-w-md rounded-lg border border-violet-200 bg-violet-50/50 p-4"><div className="flex items-start justify-between"><div><p className="text-base text-slate-500">Total Amount</p><p className="text-2xl font-bold">{loadError ? "Unavailable" : money(amountTotal)}</p></div><span className="rounded-full bg-emerald-100 px-3 py-1 text-sm text-emerald-600">{loadError ? "—" : visible.length} receipts ↗</span></div><p className="mt-5 text-slate-500">Received: <b className="text-slate-800">{loadError ? "Unavailable" : money(receivedTotal)}</b></p></div></Card>
     <Card className="flex min-h-0 flex-1 flex-col"><div className="flex min-h-[68px] items-center justify-between px-5"><h2 className="text-lg font-semibold">Transactions</h2><div className="flex items-center gap-4 text-slate-500">{searchOpen && <input autoFocus value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search payments" className="h-9 w-48 rounded-md border border-slate-300 px-3 outline-none focus:border-blue-500" />}<button aria-label="Search" onClick={() => { setSearchOpen((value) => !value); if (searchOpen) setSearch(""); }} className="text-xl hover:text-blue-600"><FiSearch /></button><button aria-label="Export Excel" onClick={exportRows} title="Download Excel" className="font-bold text-emerald-600">xls</button><button aria-label="Print" onClick={() => setPrintModalOpen(true)} title="Print" className="text-xl hover:text-blue-600"><FiPrinter /></button></div></div>
       {visible.length ? <div className="min-h-0 flex-1 overflow-auto"><table className="w-full min-w-[1000px] border-collapse text-left text-sm"><thead className="sticky top-0 z-10 bg-slate-50 text-xs font-bold text-slate-500"><tr>{["Date", "Ref. no.", "Party Name", "Total Amount", "Received", "Payment Type", "Status", "Actions"].map((label) => <th key={label} className="border-y border-slate-200 px-3 py-4">{label} {label !== "Actions" && <FiFilter className="ml-2 inline" />}</th>)}</tr></thead><tbody>{visible.map((entry) => <tr key={entry.id} className="border-b border-slate-100 odd:bg-sky-50 even:bg-white hover:bg-sky-100"><td className="px-3 py-4">{formatDate(entry.date)}</td><td className="px-3 py-4 text-right">{entry.number}</td><td className="px-3 py-4 font-medium">{entry.partyName}</td><td className="px-3 py-4 text-right">{money(entry.amount)}</td><td className="px-3 py-4 text-right">{money(entry.received ?? entry.amount)}</td><td className="px-3 py-4">{entry.paymentType}</td><td className={`px-3 py-4 font-medium ${entry.status === "Unused" ? "text-rose-500" : "text-emerald-600"}`}>{entry.status}</td><td className="relative px-3 py-3"><div className="flex items-center gap-3"><button title="Print" onClick={() => openReceipt(entry, true)}><FiPrinter className="h-5 w-5" /></button><button title="Link payment" onClick={() => { setEditor({ mode: "edit", entry }); setLinkOpen(true); }} className="text-lg">↗</button><button aria-label="Payment actions" aria-expanded={openMenu === entry.id} onClick={(event) => toggleMenu(entry, event)} className="p-1"><FiMoreVertical /></button></div>{openMenu === entry.id && <><div className="fixed inset-0 z-[90] cursor-default bg-transparent" onClick={() => setOpenMenu("")} /><div style={{ ...(menuPosition.bottom != null ? { bottom: menuPosition.bottom } : { top: menuPosition.top }), right: menuPosition.right, maxHeight: menuPosition.maxHeight }} className="fixed z-[100] w-48 overflow-y-auto rounded-lg border border-slate-200 bg-white p-1.5 shadow-xl">{["View/Edit", "Open PDF", "Print", "Delete", "View History"].map((action) => <button key={action} onClick={() => { setOpenMenu(""); if (action === "View/Edit") setEditor({ mode: "edit", entry: normalizePayment(entry) }); else if (action === "Open PDF") openReceipt(entry); else if (action === "Print") openReceipt(entry, true); else if (action === "Delete") remove(entry); else setHistory(entry); }} className={`block w-full rounded px-3 py-2.5 text-left hover:bg-blue-50 ${action === "Delete" ? "text-rose-600" : ""}`}>{action}</button>)}</div></>}</td></tr>)}</tbody></table></div> : <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-5 py-8 text-center"><div className="grid h-32 w-32 place-items-center rounded-full bg-blue-100 text-blue-400"><FiCalendar className="h-14 w-14" /></div><h2 className="mt-6 text-lg font-semibold">No Transactions to show</h2><p className="mt-2 text-sm text-slate-400">You haven't added any transactions yet.</p><Button onClick={newReceipt} className="mt-6 rounded-lg bg-blue-600 hover:bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition inline-flex items-center gap-1.5"><FiPlus className="h-4 w-4" /> Add Payment-In</Button></div>}</Card>
 

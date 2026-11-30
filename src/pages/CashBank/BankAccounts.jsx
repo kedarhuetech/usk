@@ -14,7 +14,6 @@ import {
   validateBankAccount,
   validateBankTransaction,
 } from "../../services/bankAccounts";
-import { saveCashAdjustment } from "../../services/cashInHand";
 
 const today = () => {
   const date = new Date();
@@ -106,25 +105,8 @@ function TransactionForm({ account, onClose, onSaved }) {
     setError("");
     setSaving(true);
     try {
-      const saved = await saveBankTransaction({ ...payload, id: recordId });
-      let warning = "";
-      if (form.isCashTransfer) {
-        try {
-          const isDeposit = form.type === "money-in";
-          const delta = isDeposit ? -Number(form.amount) : Number(form.amount);
-          await saveCashAdjustment({
-            id: `contra-${recordId}`,
-            date: form.date,
-            actualBalance: 0,
-            amount: delta,
-            reason: `Contra transfer: ${isDeposit ? "Deposit from Cash" : "Withdrawal to Cash"} (${account.accountName})`,
-            relatedBankTransactionId: recordId,
-          });
-        } catch (cashError) {
-          warning = `Bank transaction saved, but its matching cash adjustment failed: ${cashError.message || "database error"}.`;
-        }
-      }
-      onSaved(saved, warning);
+      const saved = await saveBankTransaction({ ...payload, isCashTransfer: form.isCashTransfer, id: recordId });
+      onSaved(saved);
     } catch (saveError) {
       setError(saveError.message || "Could not save this transaction. Check that the backend and database are available.");
     } finally {
@@ -219,9 +201,9 @@ function BankAccounts() {
     if (editingAccount) setDetailAccountId(saved.id);
   };
 
-  const transactionSaved = async (_saved, warning) => {
+  const transactionSaved = async () => {
     setTransactionAccount(null);
-    setNotice(warning || "Bank transaction recorded. The book balance has been recalculated.");
+    setNotice("Bank transaction recorded. The book balance has been recalculated.");
     await refresh();
   };
 
@@ -249,8 +231,8 @@ function BankAccounts() {
         {notice && <Card role="status" className="flex items-start gap-2 border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800"><FiCheckCircle className="mt-0.5 shrink-0" />{notice}</Card>}
 
         <div className="grid gap-4 sm:grid-cols-2">
-          <Card className="p-5"><p className="text-sm font-medium text-slate-500">Total recorded bank balance</p><p className="mt-2 text-2xl font-bold text-slate-900">{formatBankAmount(totalBalance)}</p><p className="mt-1 text-xs text-slate-500">Active accounts · based on opening balances and saved transactions</p></Card>
-          <Card className="p-5"><p className="text-sm font-medium text-slate-500">Bank accounts</p><p className="mt-2 text-2xl font-bold text-slate-900">{accounts.length}</p><p className="mt-1 text-xs text-slate-500">{activeAccounts.length} active · {accounts.length - activeAccounts.length} inactive</p></Card>
+          <Card className="p-5"><p className="text-sm font-medium text-slate-500">Total recorded bank balance</p><p className="mt-2 text-2xl font-bold text-slate-900">{loading ? "Loading…" : loadError ? "Unavailable" : formatBankAmount(totalBalance)}</p><p className="mt-1 text-xs text-slate-500">Active accounts · based on opening balances and saved transactions</p></Card>
+          <Card className="p-5"><p className="text-sm font-medium text-slate-500">Bank accounts</p><p className="mt-2 text-2xl font-bold text-slate-900">{loading ? "Loading…" : loadError ? "Unavailable" : accounts.length}</p><p className="mt-1 text-xs text-slate-500">{loadError ? "Account totals could not be verified." : `${activeAccounts.length} active · ${accounts.length - activeAccounts.length} inactive`}</p></Card>
         </div>
 
         <Card className="overflow-hidden">

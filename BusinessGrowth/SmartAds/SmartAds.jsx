@@ -23,11 +23,11 @@ import {
   FiX,
   FiZap,
 } from "react-icons/fi";
-import Button from "../../../components/Common/Button";
-import Card from "../../../components/Common/Card";
-import { marketingTemplates } from "../../../constants/marketingStudio/templateRegistry";
-import { getSessionDesigns } from "../../../services/marketingStudio/sessionDesignService";
-import { calculateInventoryItemPricing } from "../../../services/itemsStorage";
+import Button from "../../src/components/Common/Button";
+import Card from "../../src/components/Common/Card";
+import { marketingTemplates } from "../../src/constants/marketingStudio/templateRegistry";
+import { getSessionDesigns } from "../../src/services/marketingStudio/sessionDesignService";
+import { calculateInventoryItemPricing } from "../../src/services/itemsStorage";
 import {
   disconnectMeta,
   getMetaAdsInsights,
@@ -40,10 +40,10 @@ import {
   saveMetaAssetSelection,
   setMetaCampaignStatus,
   startMetaConnection,
-} from "../../../services/smartAdsMetaService";
-import { deleteGrowthCampaign, loadGrowthCampaigns, loadGrowthItems, saveGrowthCampaign } from "../../../services/businessGrowthData.js";
-import { toast } from "../../../components/Common/Toast.jsx";
-import ConfirmModal from "../../../components/Common/ConfirmModal.jsx";
+} from "../../src/services/smartAdsMetaService";
+import { deleteGrowthCampaign, loadGrowthCampaigns, loadGrowthItems, saveGrowthCampaign } from "../../src/services/businessGrowthData.js";
+import { toast } from "../../src/components/Common/Toast.jsx";
+import ConfirmModal from "../../src/components/Common/ConfirmModal.jsx";
 
 const goalOptions = [
   { id: "whatsapp", label: "Get WhatsApp Messages" },

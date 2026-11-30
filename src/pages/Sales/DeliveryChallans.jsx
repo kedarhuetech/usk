@@ -602,13 +602,13 @@ export default function DeliveryChallans() {
         confirmText: "Delete",
         confirmColor: "red",
         onConfirm: async () => {
+          setConfirmModal((prev) => ({ ...prev, isOpen: false }));
           try {
             await transactionsDb.remove(challan.id);
             persist(challans.filter((entry) => entry.id !== challan.id));
-            setConfirmModal((prev) => ({ ...prev, isOpen: false }));
             toast.success(`Challan ${challan.number} deleted.`);
           } catch (error) {
-            toast.error(error.message || `Could not delete challan ${challan.number}.`);
+            toast.error(error.message || `Failed to delete challan ${challan.number}.`);
           }
         },
       });

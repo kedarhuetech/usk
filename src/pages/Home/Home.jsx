@@ -3,9 +3,7 @@ import { useEffect, useState } from "react";
 import {
   FiArrowRight,
   FiBarChart2,
-  FiBookOpen,
   FiFileText,
-  FiGlobe,
   FiPlus,
   FiShoppingCart,
   FiTrendingUp,
@@ -32,13 +30,6 @@ const quickActions = [
   { label: "Add Purchase", path: "/purchase-expense/purchase-bills/new", icon: FiShoppingCart, tone: "blue" },
   { label: "Party Details", path: "/parties/party-details", icon: FiUsers, tone: "violet" },
   { label: "Sale Invoices", path: "/sales/sale-invoices", icon: FiFileText, tone: "emerald" },
-];
-
-const growthLinks = [
-  { label: "Google Profile Manager", path: "/business-growth/google-profile-manager", icon: FiGlobe },
-  { label: "WhatsApp Marketing", path: "/business-growth/whatsapp-marketing", icon: FiBookOpen },
-  { label: "Online Store", path: "/business-growth/online-store", icon: FiShoppingCart },
-  { label: "Smart Ads", path: "/business-growth/smart-ads", icon: FiTrendingUp },
 ];
 
 // Renders the summary card interface.
@@ -222,27 +213,6 @@ function Home() {
           </Card>
         </div>
 
-        <Card className="p-5">
-          <div className="mb-4">
-            <h2 className="text-base font-semibold text-slate-800">Business Growth</h2>
-            <p className="mt-1 text-sm text-slate-500">Continue working with your existing growth tools.</p>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {growthLinks.map(({ label, path, icon: Icon }) => (
-              <button
-                key={label}
-                type="button"
-                onClick={() => navigate(path)}
-                className="flex items-center gap-3 rounded-lg border border-slate-200 p-3 text-left transition hover:border-blue-200 hover:bg-blue-50"
-              >
-                <span className="grid h-9 w-9 place-items-center rounded-lg bg-violet-50 text-violet-600">
-                  <Icon className="h-4 w-4" />
-                </span>
-                <span className="text-sm font-semibold text-slate-700">{label}</span>
-              </button>
-            ))}
-          </div>
-        </Card>
       </div>
     </div>
   );

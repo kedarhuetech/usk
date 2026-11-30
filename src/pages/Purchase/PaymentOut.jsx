@@ -4,7 +4,7 @@ import { FiCalendar, FiChevronDown, FiFilter, FiMoreVertical, FiPlus, FiPrinter,
 import Button from "../../components/Common/Button";
 import Card from "../../components/Common/Card";
 import { getParties } from "../../services/partiesStorage";
-import { getPurchaseBills, applyPaymentToPurchaseBill } from "../../services/purchaseBillsStorage";
+import { getPurchaseBills } from "../../services/purchaseBillsStorage";
 import { getPaymentOuts, savePaymentOuts } from "../../services/transactionRepository.js";
 import { notifyBusinessDataChanged } from "../../services/businessDataChanged.js";
 import { transactionsDb } from "../../services/databaseRepository.js";
@@ -20,9 +20,10 @@ import {
 } from "../../services/transactionMessageService.js";
 import { toast, ConfirmModal } from "../../components/Common/Toast.jsx";
 import ReportPrintPreviewModal from "../../components/Common/ReportPrintPreviewModal";
+import { calculateInvoiceSettlement } from "../../services/partyBalances.js";
 import { formatYMD } from "../../utils/dateUtils.js";
 
-const money = (value) => `₹ ${Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+const money = (value) => value == null ? "Unavailable" : `₹ ${Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 const today = () => formatYMD(new Date());
 const monthStart = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-01`;
 const monthEnd = (date) => formatYMD(new Date(date.getFullYear(), date.getMonth() + 1, 0));
@@ -47,8 +48,9 @@ function PaymentOutLinkModal({ isOpen, onClose, partyName, partyId, paymentAmoun
       })
       .map((b) => {
         const total = Number(b.totals?.finalTotal ?? b.totalAmount ?? b.total ?? 0);
-        const paid = Number(b.totals?.paid ?? b.paidAmount ?? 0);
-        const due = Math.max(0, total - paid);
+        const settlement = calculateInvoiceSettlement(b, { kind: "purchase", payments: getPaymentOuts() });
+        const paid = settlement.paid;
+        const due = settlement.outstanding;
         return {
           id: b.id,
           number: b.billNumber || b.invoiceNumber || b.form?.billNumber || b.number || "BILL-—",
@@ -277,6 +279,7 @@ export default function PaymentOut() {
   const navigate = useNavigate();
   const location = useLocation();
   const [records, setRecords] = useState(readPayments);
+  const [loadError, setLoadError] = useState("");
   const [editor, setEditor] = useState(null);
 
   useEffect(() => {
@@ -317,10 +320,13 @@ export default function PaymentOut() {
           const normalized = remote.map(normalizePayment);
           setRecords(normalized);
           savePaymentOuts(normalized);
+          setLoadError("");
         }
       } catch (err) {
-        console.warn("[PaymentOut] Falling back to local cache:", err?.message);
-        if (active) toast.error(err?.message || "Could not refresh payments from the database. Showing the last loaded data.");
+        if (active) {
+          setRecords([]);
+          setLoadError(`Payment-Out records could not be verified from MySQL: ${err?.message || "Database unavailable."}`);
+        }
       }
     };
     fetchRemote();
@@ -343,8 +349,8 @@ export default function PaymentOut() {
       && (firm === "All Firms" || entry.firm === firm) && (user === "All Users" || entry.user === user)
       && text.includes(search.trim().toLowerCase());
   }).sort((a, b) => (b.date || "").localeCompare(a.date || "")), [records, dateFrom, dateTo, firm, user, search]);
-  const amountTotal = visible.reduce((total, entry) => total + Number(entry.amount || 0), 0);
-  const paidTotal = visible.reduce((total, entry) => total + Number(entry.received ?? entry.amount ?? 0), 0);
+  const amountTotal = loadError ? null : visible.reduce((total, entry) => total + Number(entry.amount || 0), 0);
+  const paidTotal = loadError ? null : visible.reduce((total, entry) => total + Number(entry.received ?? entry.amount ?? 0), 0);
 
   const printRecords = useMemo(
     () =>
@@ -380,7 +386,7 @@ export default function PaymentOut() {
   );
 
   const persist = (next) => { setRecords(next); savePaymentOuts(next); notifyBusinessDataChanged(); };
-  const newPayment = () => setEditor({ mode: "new", entry: { number: String(records.length + 1), date: today(), payments: [blankPayment()], description: "", partyId: "", partyName: "", received: "" } });
+  const newPayment = () => setEditor({ mode: "new", entry: { id: crypto.randomUUID(), number: String(records.length + 1), date: today(), payments: [blankPayment()], description: "", partyId: "", partyName: "", received: "" } });
   const savePayment = async () => {
     const entry = editor.entry;
     if (!entry.partyName.trim()) { toast.error("Select or enter a party."); return; }
@@ -388,7 +394,7 @@ export default function PaymentOut() {
     if (amount <= 0) { toast.error("Enter an amount greater than zero."); return; }
     const now = new Date().toISOString();
     const defaultFirm = getEffectiveCompanyInfo().name || "Company";
-    const paymentId = entry.id || `payment-out-${Date.now()}`;
+    const paymentId = entry.id || crypto.randomUUID();
     const paymentType = [...new Set(entry.payments.map((payment) => payment.type))].join(", ");
     const saved = { ...entry, id: paymentId, amount, received: amount, paymentType, status: entry.linkedInvoiceId ? "Used" : "Unused", firm: entry.firm || defaultFirm, user: entry.user || "You", createdAt: entry.createdAt || now, updatedAt: now, history: [...(entry.history || []), { action: editor.mode === "edit" ? "Updated payment" : "Created payment", at: now }] };
 
@@ -419,12 +425,6 @@ export default function PaymentOut() {
       });
       toast.success(editor.mode === "edit" ? "Payment updated successfully." : "Payment-Out recorded.");
 
-      // Settle linked purchase bill if linked
-      if (saved.linkedInvoiceId) {
-        try {
-          applyPaymentToPurchaseBill(saved.linkedInvoiceId, amount);
-        } catch {}
-      }
     } catch (err) {
       console.error("[PaymentOut MySQL Save Error]", err?.message);
       toast.error(err.message || "Failed to save Payment-Out voucher to MySQL database.");
@@ -505,7 +505,7 @@ export default function PaymentOut() {
   const datePreset = (value) => {
     setPreset(value); const date = new Date();
     if (value === "This Month") { setDateFrom(monthStart(date)); setDateTo(monthEnd(date)); }
-    else if (value === "This Quarter") { const month = Math.floor(date.getMonth() / 3) * 3; setDateFrom(`${date.getFullYear()}-${String(month + 1).padStart(2, "0")}-01`); setDateTo(formatYMD(new Date(date.getFullYear(), month + 3, 0))); }
+    else if (value === "This Quarter") { const month = Math.floor(date.getMonth() / 3) * 3; setDateFrom(formatYMD(new Date(date.getFullYear(), month, 1))); setDateTo(formatYMD(new Date(date.getFullYear(), month + 3, 0))); }
     else if (value === "This Year") { setDateFrom(`${date.getFullYear()}-01-01`); setDateTo(`${date.getFullYear()}-12-31`); }
     else if (value === "All Time") { setDateFrom(""); setDateTo(""); }
   };
@@ -516,6 +516,7 @@ export default function PaymentOut() {
 
   return <main className="flex h-full min-h-0 flex-col gap-1 bg-slate-100 p-1.5 text-slate-700">
     <header className="flex min-h-[68px] items-center justify-between bg-white px-5"><h1 className="text-2xl font-bold">Payment-Out <FiChevronDown className="ml-2 inline h-5 w-5" /></h1><Button onClick={newPayment} className="rounded-lg bg-blue-600 hover:bg-blue-700 px-5 py-2 text-sm font-semibold text-white shadow-xs transition inline-flex items-center gap-1.5 cursor-pointer"><FiPlus className="h-4 w-4" /> Add Payment-Out</Button></header>
+    {loadError && <Card role="alert" className="border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">{loadError} Displayed totals are unavailable until the database can be reached.</Card>}
     <Card className="flex min-h-[88px] flex-wrap items-center gap-3 px-5 py-4"><span className="font-semibold">Filter by:</span><label className="flex h-11 items-center gap-2 rounded-full bg-blue-50 px-4"><select value={preset} onChange={(event) => datePreset(event.target.value)} className="bg-transparent font-medium outline-none">{["This Month", "This Quarter", "This Year", "All Time", "Custom"].map((value) => <option key={value}>{value}</option>)}</select></label><label className="flex h-11 items-center gap-2 rounded-full bg-blue-50 px-4"><FiCalendar /><input aria-label="Date from" type="date" value={dateFrom} onChange={(event) => { setDateFrom(event.target.value); setPreset("Custom"); }} className="w-36 bg-transparent outline-none" /><span>To</span><input aria-label="Date to" type="date" value={dateTo} onChange={(event) => { setDateTo(event.target.value); setPreset("Custom"); }} className="w-36 bg-transparent outline-none" /></label></Card>
     <Card className="min-h-[150px] p-5"><div className="w-full max-w-md rounded-lg border border-violet-200 bg-violet-50/50 p-4"><div className="flex items-start justify-between"><div><p className="text-base text-slate-500">Total Amount</p><p className="text-2xl font-bold">{money(amountTotal)}</p></div><span className="rounded-full bg-emerald-100 px-3 py-1 text-sm text-emerald-600">{visible.length} payments ↗</span></div><p className="mt-5 text-slate-500">Paid: <b className="text-slate-800">{money(paidTotal)}</b></p></div></Card>
     <Card className="flex min-h-0 flex-1 flex-col"><div className="flex min-h-[68px] items-center justify-between px-5"><h2 className="text-lg font-semibold">Transactions</h2><div className="flex items-center gap-4 text-slate-500">{searchOpen && <input autoFocus value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search payments" className="h-9 w-48 rounded-md border border-slate-300 px-3 outline-none focus:border-blue-500" />}<button aria-label="Search" onClick={() => { setSearchOpen((value) => !value); if (searchOpen) setSearch(""); }} className="text-xl hover:text-blue-600"><FiSearch /></button><button aria-label="Export Excel" onClick={exportRows} title="Download Excel" className="font-bold text-emerald-600">xls</button><button aria-label="Print" onClick={() => setPrintModalOpen(true)} title="Print" className="text-xl hover:text-blue-600"><FiPrinter /></button></div></div>

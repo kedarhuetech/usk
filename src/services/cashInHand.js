@@ -168,7 +168,7 @@ export async function loadCashInHandData() {
         unavailableSources: [],
       };
     } catch (err) {
-      console.warn("[CashInHand] Failed to load from MySQL backend, falling back to local storage:", err.message);
+      throw new Error(`Cash records could not be loaded from MySQL: ${err.message}`, { cause: err });
     }
   }
 

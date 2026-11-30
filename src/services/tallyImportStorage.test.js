@@ -16,6 +16,7 @@ globalThis.window = { localStorage: storage, dispatchEvent: () => true };
 const dbParties = [];
 const dbItems = [];
 const dbBatches = [];
+let failItemReads = false;
 
 globalThis.fetch = async (url, options = {}) => {
   const path = String(url).replace(/^https?:\/\/[^/]+/, "");
@@ -39,7 +40,10 @@ globalThis.fetch = async (url, options = {}) => {
   }
 
   if (path.startsWith("/api/items")) {
-    if (method === "GET") return json({ data: dbItems });
+    if (method === "GET") {
+      if (failItemReads) throw new TypeError("Database unavailable");
+      return json({ data: dbItems });
+    }
     if (method === "POST") {
       const idx = body?.id ? dbItems.findIndex((i) => i.id === body.id) : -1;
       const saved = { ...body, id: body?.id || `item-${dbItems.length + 1}` };
@@ -112,4 +116,14 @@ test("getImportedRecords returns current items and parties", async () => {
   const records = await repository.getImportedRecords();
   assert.ok(Array.isArray(records.items));
   assert.ok(Array.isArray(records.parties));
+});
+
+test("database duplicate preview fails closed when MySQL reads fail", async () => {
+  const repository = await import("./tallyImportStorage.js");
+  failItemReads = true;
+  try {
+    await assert.rejects(repository.previewImport(demoRows), /Cannot reach|Database unavailable/);
+  } finally {
+    failItemReads = false;
+  }
 });

@@ -34,10 +34,10 @@ import {
   whatsappMarketingDefaults,
   whatsappMarketingSubcategories,
   whatsappMarketingSubcategoriesByCategory,
-} from "../../constants/whatsappMarketingData";
-import { getParties } from "../../services/partiesStorage.js";
-import { getCompanyProfile } from "../../services/companyProfileStorage.js";
-import { toast } from "../../components/Common/Toast.jsx";
+} from "../src/constants/whatsappMarketingData";
+import { getParties } from "../src/services/partiesStorage.js";
+import { getCompanyProfile } from "../src/services/companyProfileStorage.js";
+import { toast } from "../src/components/Common/Toast.jsx";
 import {
   completeWhatsAppEmbeddedSignup,
   connectWhatsAppTestMode,
@@ -52,8 +52,8 @@ import {
   sendWhatsAppTestMessage,
   startWhatsAppConnection,
   validateWhatsAppCampaign,
-} from "../../services/whatsappBusinessService";
-import { searchImages } from "../../services/marketingStudio/stockMediaService.js";
+} from "../src/services/whatsappBusinessService";
+import { searchImages } from "../src/services/marketingStudio/stockMediaService.js";
 
 const EXPORT_WIDTH = 1080;
 const EXPORT_PADDING = 54;

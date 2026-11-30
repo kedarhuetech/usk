@@ -15,16 +15,16 @@ import {
   FiTrash2,
   FiX,
 } from "react-icons/fi";
-import { calculateInventoryItemPricing, getInventoryItemAvailability } from "../../../services/itemsStorage";
-import { getOnlineStoreState } from "../../../services/onlineStoreStorage";
-import { saveOnlineStoreOrder } from "../../../services/onlineStoreOrdersStorage";
-import { loadGrowthItems } from "../../../services/businessGrowthData.js";
+import { calculateInventoryItemPricing, getInventoryItemAvailability } from "../../src/services/itemsStorage";
+import { getOnlineStoreState } from "../../src/services/onlineStoreStorage";
+import { saveOnlineStoreOrder } from "../../src/services/onlineStoreOrdersStorage";
+import { loadGrowthItems } from "../../src/services/businessGrowthData.js";
 import {
   generateUpiUri,
   generateUpiQrCode,
   formatWhatsAppOrderMessage,
   createWhatsAppShareUrl,
-} from "../../../services/onlineStorePaymentService";
+} from "../../src/services/onlineStorePaymentService";
 
 // Formats currency.
 function formatCurrency(value) {

@@ -64,6 +64,8 @@ function ImportFromTally() {
     let active = true;
     getTallyImportBatches(10).then((list) => {
       if (active) setBatches(list);
+    }).catch((error) => {
+      if (active) setFileError(`Tally import history could not be loaded: ${error.message || "database request failed"}`);
     });
     return () => {
       active = false;
@@ -168,7 +170,8 @@ function ImportFromTally() {
         onProgress: (done, total) => setProgress({ done, total }),
       });
       setSummary(result);
-      await refreshBatches();
+      try { await refreshBatches(); }
+      catch (error) { setFileError(`Import completed, but history could not be refreshed: ${error.message || "database request failed"}`); }
     } catch (error) {
       setFileError(`Import could not be completed: ${error.message || "Storage error"}`);
     } finally {
@@ -560,6 +563,7 @@ function ImportFromTally() {
                 {summary.failures.map((failure) => <li key={failure}>{failure}</li>)}
               </ul>
             )}
+            {summary.auditError && <p role="alert" className="mt-3 text-sm text-amber-800">{summary.auditError}</p>}
           </Card>
         )}
 

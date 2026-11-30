@@ -116,6 +116,24 @@ test("invoice balances ignore stale status and stored balance fields and cap adj
   assert.equal(result.status, "Paid");
 });
 
+test("linked payment records settle an invoice without requiring its balance fields to be rewritten", () => {
+  const invoice = { id: "sale-linked-1", totalAmount: 10000, paidAmount: 0, balanceAmount: 10000 };
+  const receipt = { id: "receipt-linked-1", transactionType: "payment_in", partyId: "customer-1", linkedInvoiceId: "sale-linked-1", amount: 6000 };
+  const settlement = calculateInvoiceSettlement(invoice, { kind: "sale", payments: [receipt] });
+  assert.equal(settlement.appliedPayments, 6000);
+  assert.equal(settlement.paid, 6000);
+  assert.equal(settlement.outstanding, 4000);
+  assert.equal(invoice.paidAmount, 0, "the invoice's stored paid amount remains unchanged so the payment isn't applied twice");
+});
+
+test("invoice initial payment and later linked receipts are additive", () => {
+  const invoice = { id: "sale-initial-1", totalAmount: 10000, paidAmount: 2000 };
+  const receipt = { id: "receipt-later-1", linkedInvoiceId: "sale-initial-1", amount: 3000 };
+  const settlement = calculateInvoiceSettlement(invoice, { kind: "sale", payments: [receipt] });
+  assert.equal(settlement.paid, 5000);
+  assert.equal(settlement.outstanding, 5000);
+});
+
 test("transactions without partyId map to registered party by name without creating duplicate ghost rows", () => {
   const registeredParties = [
     { id: "p-cjp", partyName: "cjp", phone: "9876523487", email: "cjp@test.com" },

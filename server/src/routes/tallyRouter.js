@@ -71,7 +71,8 @@ router.get("/batches", async (req, res) => {
       })),
     });
   } catch (err) {
-    return res.status(500).json({ success: false, message: err.message || "Failed to load Tally import history." });
+    console.error("Tally import history query failed:", err);
+    return res.status(500).json({ success: false, message: "Failed to load Tally import history." });
   }
 });
 
@@ -108,7 +109,8 @@ router.get("/batches/check-hash", async (req, res) => {
       } : null,
     });
   } catch (err) {
-    return res.status(500).json({ success: false, message: err.message || "Failed to check file hash." });
+    console.error("Tally duplicate-file check failed:", err);
+    return res.status(500).json({ success: false, message: "Failed to check whether this Tally file was already imported." });
   }
 });
 
@@ -166,7 +168,8 @@ router.post("/batches", async (req, res) => {
       },
     });
   } catch (err) {
-    return res.status(500).json({ success: false, message: err.message || "Failed to record Tally import batch." });
+    console.error("Tally import batch record failed:", err);
+    return res.status(500).json({ success: false, message: "Failed to record Tally import history." });
   }
 });
 

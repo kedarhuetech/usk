@@ -465,7 +465,9 @@ export default function Expenses() {
         totalAmount: Number(clean.amount || 0),
         paidAmount: Number(clean.paid || 0),
         balanceAmount: Math.max(0, Number(clean.amount || 0) - Number(clean.paid || 0)),
-        notes: clean.description || clean.category || "",
+        notes: clean.category
+          ? `Category: ${clean.category}${clean.description ? ` | ${clean.description}` : ""}`
+          : clean.description || "",
         description: clean.description || clean.notes || clean.category || "",
         paymentMode: clean.paymentType || "Cash",
         paymentType: clean.paymentType || "Cash",

@@ -55,6 +55,28 @@ export function isCashProducingTransactionType(rawType) {
   return CASH_OUTFLOW_TYPES.has(norm) || CASH_INFLOW_TYPES.has(norm);
 }
 
+/** Resolves only the portion of a saved transaction that actually moved through cash. */
+export function resolveCashAmount({ transactionType, paymentMode, paidAmount, paymentLines = [] } = {}) {
+  const normType = normalizeTransactionTypeKey(transactionType);
+  const amount = Number(paidAmount);
+  if (!Number.isFinite(amount) || amount <= 0) return 0;
+
+  if (normType === "payment_in" || normType === "payment_out") {
+    const cashLines = Array.isArray(paymentLines) ? paymentLines.filter((line) => {
+      const method = normalizeTransactionTypeKey(line?.type || line?.itemName || line?.item_name || line?.item);
+      return method === "cash" || method === "cash_in_hand";
+    }) : [];
+    const lineTotal = cashLines.reduce((sum, line) => {
+      const value = Number(line?.totalAmount ?? line?.total_amount ?? line?.amount ?? line?.price ?? line?.unitPrice ?? 0);
+      return sum + (Number.isFinite(value) && value > 0 ? value : 0);
+    }, 0);
+    return Math.round(Math.min(amount, lineTotal) * 100) / 100;
+  }
+
+  const method = normalizeTransactionTypeKey(paymentMode);
+  return method === "cash" || method === "cash_in_hand" ? Math.round(amount * 100) / 100 : 0;
+}
+
 /**
  * Valid provenance values for cash_in_hand rows.
  */

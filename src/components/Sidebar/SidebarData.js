@@ -11,7 +11,6 @@ import {
   FiSettings,
   FiShoppingCart,
   FiTool,
-  FiTrendingUp,
   FiUsers,
 } from "react-icons/fi";
 
@@ -21,7 +20,7 @@ export const sidebarBrand = {
 };
 
 export const sidebarSearch = {
-  label: "Open Anything",
+  label: "Explore Features",
   shortcut: "Ctrl+F",
   icon: FiSearch,
 };
@@ -122,39 +121,6 @@ export const sidebarNavigation = [
         label: "Purchase Return / Debit Note",
         path: "/purchase-expense/purchase-return-debit-note",
       },
-    ],
-  },
-  {
-    id: "business-growth",
-    label: "Business Growth",
-    icon: FiTrendingUp,
-    children: [
-      {
-        id: "google-profile-manager",
-        label: "Google Profile Manager",
-        path: "/business-growth/google-profile-manager",
-      },
-      {
-        id: "marketing-tools",
-        label: "Marketing Tools",
-        path: "/business-growth/marketing-tools",
-      },
-      {
-        id: "whatsapp-marketing",
-        label: "WhatsApp Marketing",
-        path: "/business-growth/whatsapp-marketing",
-      },
-      {
-        id: "online-store",
-        label: "Online Store",
-        path: "/business-growth/online-store",
-      },
-      {
-        id: "smart-ads",
-        label: "Smart Ads",
-        path: "/business-growth/smart-ads",
-      },
-
     ],
   },
   {

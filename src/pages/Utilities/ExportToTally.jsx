@@ -7,16 +7,17 @@ import Card from "../../components/Common/Card";
 import { getSaleInvoices } from "../../services/salesStorage";
 import { getPurchaseBills } from "../../services/purchaseBillsStorage";
 import { transactionsDb } from "../../services/databaseRepository.js";
+import { isDatabaseMode } from "../../services/dataStorageConfig.js";
+import { readTransactionCollection } from "../../services/transactionRepository.js";
 
 const transactionTypes = [
   { value: "sale", label: "Sale", load: getSaleInvoices },
   { value: "purchase", label: "Purchase", load: getPurchaseBills },
-  { value: "credit_note", label: "Credit Note (Sale Return)", load: () => transactionsDb.listByType("credit_note") },
-  { value: "debit_note", label: "Debit Note (Purchase Return)", load: () => transactionsDb.listByType("debit_note") },
+  { value: "credit_note", label: "Credit Note (Sale Return)", load: () => readTransactionCollection("ledgerly:saleReturns.v1") },
+  { value: "debit_note", label: "Debit Note (Purchase Return)", load: () => readTransactionCollection("ledgerly:purchaseReturns.v1") },
 ];
 
 // This helper handles escape logic, stripping illegal XML 1.0 control characters and escaping special entities.
-// eslint-disable-next-line no-control-regex
 const xmlEscape = (value) => String(value ?? "")
   .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "")
   .replace(/&/g, "&amp;")
@@ -129,29 +130,28 @@ function ExportToTally() {
     let active = true;
     (async () => {
       try {
-        const localGroups = await Promise.all(
-          transactionTypes.map(async ({ value, load }) =>
-            load().map((record) => normalizeRecord(record, value))
-          )
-        );
-        let allRecords = localGroups.flat();
-        try {
-          const remoteTx = await transactionsDb.listAll();
-          if (Array.isArray(remoteTx) && remoteTx.length > 0) {
-            const existingIds = new Set(allRecords.map((r) => String(r.id || r.invoiceNumber || r.billNumber)));
-            const normalizedRemote = remoteTx.map((tx) => {
-              const mappedType = tx.transactionType === "sale" ? "sale" : tx.transactionType === "purchase" ? "purchase" : tx.transactionType === "salesReturn" ? "credit_note" : tx.transactionType === "purchaseReturn" ? "debit_note" : "sale";
-              return normalizeRecord(tx, mappedType);
-            });
-            for (const r of normalizedRemote) {
-              const id = String(r.id || r.invoiceNumber || r.billNumber);
-              if (!existingIds.has(id)) {
-                existingIds.add(id);
-                allRecords.push(r);
-              }
-            }
-          }
-        } catch {}
+        let allRecords;
+        if (isDatabaseMode()) {
+          const remoteTx = await transactionsDb.listAll({ throwOnError: true });
+          const supportedTypes = new Map([
+            ["sale", "sale"], ["pos", "sale"], ["sale_invoice", "sale"], ["pos_sale", "sale"],
+            ["purchase", "purchase"], ["purchase_bill", "purchase"],
+            ["credit_note", "credit_note"], ["sale_return", "credit_note"], ["salesreturn", "credit_note"],
+            ["debit_note", "debit_note"], ["purchase_return", "debit_note"], ["purchasereturn", "debit_note"],
+          ]);
+          allRecords = remoteTx.flatMap((tx) => {
+            const rawType = String(tx.transactionType || tx.type || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+            const mappedType = supportedTypes.get(rawType);
+            return mappedType ? [normalizeRecord(tx, mappedType)] : [];
+          });
+        } else {
+          const localGroups = await Promise.all(
+            transactionTypes.map(async ({ value, load }) =>
+              load().map((record) => normalizeRecord(record, value))
+            )
+          );
+          allRecords = localGroups.flat();
+        }
         if (active) setRecords(allRecords);
       } catch (error) {
         if (active) setStatus({ type: "error", message: `Transactions could not be read: ${error.message || "storage error"}` });
@@ -190,21 +190,21 @@ function ExportToTally() {
     }
     downloadXml("USV_Tally_Master.xml", masterXml(valid));
     downloadXml("USV_Tally_Vouchers.xml", voucherXml(valid));
-    setStatus({ type: "success", message: `Exported ${valid.length} record${valid.length === 1 ? "" : "s"}; skipped ${invalid.length}. Masters and vouchers XML files downloaded. Import them manually into Tally.` });
+    setStatus({ type: "success", message: `Generated XML for ${valid.length} record${valid.length === 1 ? "" : "s"}; skipped ${invalid.length}. Review both files in a Tally test company before importing.` });
   };
 
   return (
     <div className="min-h-full bg-slate-100 p-4 sm:p-5">
       <div className="mx-auto max-w-7xl space-y-5">
-        <header><h1 className="text-2xl font-bold text-slate-900">Export to Tally</h1><p className="mt-1 text-sm text-slate-500">Review sales and purchases saved in this browser before downloading Tally-compatible XML files.</p></header>
+        <header><h1 className="text-2xl font-bold text-slate-900">Export to Tally</h1><p className="mt-1 text-sm text-slate-500">Review saved sales, purchases, and returns before downloading Tally XML files.</p></header>
         <Card className="p-5">
           <div className="grid gap-3 md:grid-cols-4">
             <label className="text-sm font-semibold text-slate-700">From date<input aria-label="From date" type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} className="mt-1 h-10 w-full rounded border border-slate-300 px-2 font-normal" /></label>
             <label className="text-sm font-semibold text-slate-700">To date<input aria-label="To date" type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} className="mt-1 h-10 w-full rounded border border-slate-300 px-2 font-normal" /></label>
-            <label className="text-sm font-semibold text-slate-700">Transaction type<select aria-label="Transaction type" value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)} className="mt-1 h-10 w-full rounded border border-slate-300 px-2 font-normal"><option value="all">All supported types</option><option value="sale">Sale</option><option value="purchase">Purchase</option></select></label>
+            <label className="text-sm font-semibold text-slate-700">Transaction type<select aria-label="Transaction type" value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)} className="mt-1 h-10 w-full rounded border border-slate-300 px-2 font-normal"><option value="all">All supported types</option><option value="sale">Sale</option><option value="purchase">Purchase</option><option value="credit_note">Credit note</option><option value="debit_note">Debit note</option></select></label>
             <div className="flex items-end"><Button onClick={exportTally} disabled={loading || !selected.length} className="w-full bg-[#1A1F71] text-white hover:bg-[#14185D]"><FiDownload /> Export to Tally</Button></div>
           </div>
-          <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Only saved local Sale and Purchase records are supported. Tally import is manual; importing the same vouchers again may create duplicates.</p>
+          <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Sale, purchase, and return records can be exported as XML for manual review. Verify the generated files in a Tally test company before importing; repeated imports may create duplicates.</p>
           {status.message && <p role={status.type === "error" ? "alert" : "status"} className={`mt-4 flex gap-2 rounded-lg p-3 text-sm ${status.type === "error" ? "bg-rose-50 text-rose-800" : "bg-emerald-50 text-emerald-800"}`}>{status.type === "error" ? <FiAlertCircle /> : <FiCheckCircle />}{status.message}</p>}
         </Card>
         <Card className="overflow-hidden">

@@ -55,6 +55,12 @@ function writeLocal(key, value) {
   } catch {}
 }
 
+function requireRecordList(response, resource) {
+  const list = Array.isArray(response) ? response : response?.data;
+  if (!Array.isArray(list)) throw new Error(`The ${resource} API returned an invalid response.`);
+  return list;
+}
+
 // ============================================================================
 // 1. PARTIES DATABASE API (Customers & Suppliers)
 // ============================================================================
@@ -82,11 +88,12 @@ export const partiesDb = {
   async listAll({ throwOnError = false } = {}) {
     try {
       const res = await apiRequest("/parties?limit=all");
-      const list = Array.isArray(res) ? res : (res?.data || []);
+      const list = requireRecordList(res, "parties");
       if (Array.isArray(list)) {
         setMemoryParties(list);
         return list;
       }
+      if (throwOnError) throw new Error("The parties API returned an invalid response.");
       return [];
     } catch (err) {
       if (throwOnError) throw err;
@@ -177,12 +184,13 @@ export const itemsDb = {
   async listAll({ throwOnError = false } = {}) {
     try {
       const res = await apiRequest("/items?limit=all");
-      const list = Array.isArray(res) ? res : (res?.data || []);
+      const list = requireRecordList(res, "items");
       if (Array.isArray(list)) {
         setMemoryItems(list);
         writeLocal(getScopedStorageKey(INVENTORY_ITEMS_KEY), list);
         return list;
       }
+      if (throwOnError) throw new Error("The items API returned an invalid response.");
       return readLocal(getScopedStorageKey(INVENTORY_ITEMS_KEY), []);
     } catch (err) {
       if (throwOnError) throw err;
@@ -348,9 +356,14 @@ export const transactionsDb = {
    */
   async listByType(type, { throwOnError = false } = {}) {
     try {
-      const res = await apiRequest(`/transactions?type=${encodeURIComponent(type)}&limit=all`);
-      const list = Array.isArray(res) ? res : (res?.data || []);
-      return list;
+      const list = [];
+      for (let page = 1; ; page += 1) {
+        const params = new URLSearchParams({ type: String(type), page: String(page), limit: "1000" });
+        const response = await apiRequest(`/transactions?${params.toString()}`);
+        const batch = requireRecordList(response, "transactions");
+        list.push(...batch);
+        if (batch.length < 1000) return list;
+      }
     } catch (err) {
       if (throwOnError) throw err;
       console.warn(`[MySQL] Falling back to local cache for ${type} transactions:`, err.message);
@@ -363,8 +376,14 @@ export const transactionsDb = {
    */
   async listAll({ throwOnError = false } = {}) {
     try {
-      const res = await apiRequest("/transactions?limit=all");
-      const list = Array.isArray(res) ? res : (res?.data || []);
+      const list = [];
+      for (let page = 1; ; page += 1) {
+        const params = new URLSearchParams({ page: String(page), limit: "1000" });
+        const response = await apiRequest(`/transactions?${params.toString()}`);
+        const batch = requireRecordList(response, "transactions");
+        list.push(...batch);
+        if (batch.length < 1000) break;
+      }
       const {
         sales,
         purchases,
