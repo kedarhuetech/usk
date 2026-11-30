@@ -8,10 +8,225 @@
  */
 
 import { Router } from "express";
+import { createHash } from "node:crypto";
 import { pool, businessIdFromRequest, toSqlDate } from "../db/mysql.js";
 import { validateGstin } from "../utils/gstinUtils.js";
 
 const router = Router();
+
+const normalizeImportText = (value) => String(value ?? "").trim();
+const normalizeImportName = (value) => normalizePartyName(value).toLowerCase();
+const importTypes = new Set(["customer", "supplier", "both"]);
+const importBalanceTypes = new Set(["to_pay", "to_receive"]);
+const importGstTypes = new Set([
+  "registered business - regular", "registered business - composition", "unregistered / consumer",
+]);
+
+export function normalizeBulkParty(row, index = 0) {
+  const errors = [];
+  const partyName = normalizePartyName(row?.partyName ?? row?.name ?? row?.party_name);
+  if (!partyName) errors.push("Party Name is required.");
+  if (partyName.length > 255) errors.push("Party Name must be 255 characters or fewer.");
+
+  const rawType = normalizeImportText(row?.partyType ?? row?.party_type).toLowerCase();
+  const partyType = rawType || "customer";
+  if (!importTypes.has(partyType)) errors.push("Party Type must be customer, supplier, or both.");
+
+  const phone = normalizeImportText(row?.phone);
+  const phoneDigits = phone.replace(/\D/g, "");
+  if (phone.length > 32 || (phone && (!/^[+()\d.\-\s]+$/.test(phone) || phoneDigits.length < 5))) {
+    errors.push("Phone must contain a valid phone number and be 32 characters or fewer.");
+  }
+
+  const email = normalizeImportText(row?.email).toLowerCase();
+  if (email.length > 191 || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) errors.push("Email address is invalid or exceeds 191 characters.");
+
+  let gstin = normalizeImportText(row?.gstin).toUpperCase();
+  let pan = normalizeImportText(row?.pan).toUpperCase();
+  if (gstin) {
+    const result = validateGstin(gstin, { required: false });
+    if (!result.valid) errors.push(result.error);
+    else {
+      gstin = result.clean;
+      if (!pan && result.pan) pan = result.pan;
+    }
+  }
+  if (gstin.length > 32 || pan.length > 32) errors.push("GSTIN and PAN must be 32 characters or fewer.");
+
+  const gstType = normalizeImportText(row?.gstType ?? row?.gst_type) || "Unregistered / Consumer";
+  if (gstType && !importGstTypes.has(gstType.toLowerCase())) errors.push("GST Type is not supported.");
+  if (gstin && gstType.toLowerCase() === "unregistered / consumer") errors.push("A GSTIN requires a registered GST Type.");
+
+  const rawBalance = row?.openingBalance ?? row?.opening_balance ?? 0;
+  const openingBalance = String(rawBalance ?? "0").trim() || "0";
+  if (!/^\d{1,10}(\.\d{1,2})?$/.test(openingBalance)) errors.push("Opening Balance must be nonnegative with up to 2 decimal places.");
+  const balanceTypeRaw = normalizeImportText(row?.openingBalanceType ?? row?.opening_balance_type ?? row?.balanceType ?? row?.balance_type).toLowerCase().replace(/-/g, "_");
+  const balanceType = balanceTypeRaw || (partyType === "supplier" ? "to_pay" : "to_receive");
+  if (!importBalanceTypes.has(balanceType)) errors.push("Opening Balance Type must be to-pay or to-receive.");
+
+  const rawDate = normalizeImportText(row?.asOfDate ?? row?.as_of_date);
+  let asOfDate = null;
+  if (rawDate) {
+    const match = rawDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!match) errors.push("As Of Date must use YYYY-MM-DD format.");
+    else {
+      const [, ys, ms, ds] = match;
+      const y = Number(ys), m = Number(ms), d = Number(ds);
+      const date = new Date(Date.UTC(y, m - 1, d));
+      if (m < 1 || m > 12 || d < 1 || date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) errors.push("As Of Date is not a valid calendar date.");
+      else asOfDate = rawDate;
+    }
+  }
+
+  const rawCredit = row?.creditLimit ?? row?.credit_limit ?? 0;
+  const creditLimit = String(rawCredit ?? "0").trim() || "0";
+  if (!/^\d{1,10}(\.\d{1,2})?$/.test(creditLimit)) errors.push("Credit Limit must be nonnegative with up to 2 decimal places.");
+  const creditLimitType = normalizeImportText(row?.creditLimitType ?? row?.credit_limit_type) || "no-limit";
+  if (!["no-limit", "custom-limit"].includes(creditLimitType)) errors.push("Credit Limit Type must be no-limit or custom-limit.");
+
+  const party = {
+    partyName, partyType, phone: phone || null, email: email || null, gstin: gstin || null, pan: pan || null,
+    gstType, openingBalance, currentBalance: openingBalance,
+    balanceType, asOfDate, creditLimit, creditLimitType,
+    billingStreet: normalizeImportText(row?.billingAddress ?? row?.billingStreet) || null,
+    billingCity: normalizeImportText(row?.billingCity) || null,
+    billingState: normalizeImportText(row?.state ?? row?.billingState) || null,
+    billingPincode: normalizeImportText(row?.billingPincode) || null,
+    shippingStreet: normalizeImportText(row?.shippingAddress ?? row?.shippingStreet) || null,
+    shippingCity: normalizeImportText(row?.shippingCity) || null,
+    shippingState: normalizeImportText(row?.shippingState) || null,
+    shippingPincode: normalizeImportText(row?.shippingPincode) || null,
+    partyGroup: normalizeImportText(row?.partyGroup ?? row?.party_group) || "General",
+    isActive: 1,
+  };
+  for (const [field, limit] of [["billingCity", 100], ["billingState", 100], ["billingPincode", 20], ["shippingCity", 100], ["shippingState", 100], ["shippingPincode", 20], ["partyGroup", 100], ["gstType", 100]]) {
+    if (party[field]?.length > limit) errors.push(`${field} must be ${limit} characters or fewer.`);
+  }
+  for (const [field, value] of [["Billing Address", party.billingStreet], ["Shipping Address", party.shippingStreet]]) {
+    if (value && Buffer.byteLength(value, "utf8") > 65535) errors.push(`${field} exceeds the MySQL text-column limit.`);
+  }
+  return { index, row, party, errors };
+}
+
+function sameImportedParty(existing, party) {
+  const fields = [
+    ["party_name", party.partyName], ["party_type", party.partyType], ["phone", party.phone], ["email", party.email],
+    ["gstin", party.gstin], ["pan", party.pan], ["gst_type", party.gstType], ["opening_balance", party.openingBalance],
+    ["current_balance", party.currentBalance], ["balance_type", party.balanceType], ["as_of_date", party.asOfDate],
+    ["credit_limit", party.creditLimit], ["credit_limit_type", party.creditLimitType], ["billing_street", party.billingStreet],
+    ["billing_city", party.billingCity], ["billing_state", party.billingState], ["billing_pincode", party.billingPincode],
+    ["shipping_street", party.shippingStreet], ["shipping_city", party.shippingCity], ["shipping_state", party.shippingState],
+    ["shipping_pincode", party.shippingPincode], ["party_group", party.partyGroup],
+  ];
+  const numeric = new Set(["opening_balance", "current_balance", "credit_limit"]);
+  return fields.every(([column, value]) => numeric.has(column)
+    ? Number(existing[column] || 0) === Number(value || 0)
+    : String(existing[column] ?? "") === String(value ?? ""));
+}
+
+export function partyImportRecordId(requestId, rowIndex) {
+  return `imp_${createHash("sha256").update(`${requestId}:${rowIndex}`).digest("hex").slice(0, 60)}`;
+}
+
+export function createPartyImportHandler(databasePool = pool) {
+  return async function importPartiesHandler(req, res) {
+  const requestId = String(req.body?.requestId || "").trim();
+  const rows = req.body?.rows;
+  if (req.body?.businessId || req.body?.business_id) return res.status(400).json({ success: false, message: "Business scope is determined by your signed-in account." });
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId) || !Array.isArray(rows) || rows.length < 1 || rows.length > 500) {
+    return res.status(400).json({ success: false, message: "Provide a valid requestId and between 1 and 500 party rows." });
+  }
+  const normalizedRows = rows.map((row, index) => normalizeBulkParty(row, index));
+  const duplicateNames = new Map();
+  for (const result of normalizedRows) {
+    if (result.party.partyName) {
+      const key = normalizeImportName(result.party.partyName);
+      if (duplicateNames.has(key)) result.errors.push(`Duplicate party name in this import (row ${normalizedRows[duplicateNames.get(key)]?.row?.rowNumber || duplicateNames.get(key) + 2}).`);
+      else duplicateNames.set(key, result.index);
+    }
+    if (result.row?.businessId || result.row?.business_id) result.errors.push("A row cannot set its own business scope.");
+  }
+  const invalid = normalizedRows.filter((result) => result.errors.length).map(({ index, row, errors }) => ({ rowNumber: Number(row?.rowNumber) || index + 2, errors }));
+  if (invalid.length) return res.status(400).json({ success: false, message: "Import validation failed. No parties were saved.", rows: invalid });
+
+  const businessId = businessIdFromRequest(req);
+  let connection;
+  let commitAttempted = false;
+  try {
+    connection = await databasePool.getConnection();
+    await connection.beginTransaction();
+    const ids = normalizedRows.map(({ index }) => partyImportRecordId(requestId, index));
+    const [replayedRows] = await connection.query(
+      `SELECT * FROM parties WHERE business_id = ? AND id IN (${ids.map(() => "?").join(",")}) FOR UPDATE`,
+      [businessId, ...ids]
+    );
+    if (replayedRows.length) {
+      await connection.rollback();
+      if (replayedRows.length !== ids.length || !normalizedRows.every(({ party }, i) => {
+        const existing = replayedRows.find((item) => item.id === ids[i]);
+        return existing && sameImportedParty(existing, party);
+      })) return res.status(409).json({ success: false, message: "This import request ID was already used with different or incomplete data. Start a new import request." });
+      return res.json({ success: true, data: { requestId, replayed: true, importedCount: ids.length, parties: replayedRows.map(mapPartyRow) } });
+    }
+
+    // Lock this tenant's party index range so concurrent imports serialize before duplicate checks.
+    const [existingRows] = await connection.query("SELECT id, party_name FROM parties WHERE business_id = ? FOR UPDATE", [businessId]);
+    const existingNames = new Map(existingRows.map((row) => [normalizeImportName(row.party_name), row.party_name]));
+    const foundDuplicates = normalizedRows.flatMap(({ index, party }) => {
+      const existingName = existingNames.get(normalizeImportName(party.partyName));
+      return existingName ? [{ rowNumber: Number(normalizedRows[index]?.row?.rowNumber) || index + 2, errors: [`A party named "${existingName}" already exists.`] }] : [];
+    });
+    if (foundDuplicates.length) {
+      await connection.rollback();
+      return res.status(409).json({ success: false, message: "Duplicate parties were found. No parties were saved.", rows: foundDuplicates });
+    }
+
+    const columns = `id, business_id, party_name, phone, email, gstin, pan, party_type,
+      opening_balance, current_balance, balance_type, credit_limit, credit_limit_type,
+      party_group, gst_type, as_of_date, billing_street, billing_city, billing_state, billing_pincode,
+      shipping_street, shipping_city, shipping_state, shipping_pincode, is_active`;
+    const values = normalizedRows.map(({ party }, i) => [ids[i], businessId, party.partyName, party.phone, party.email, party.gstin, party.pan, party.partyType,
+      party.openingBalance, party.currentBalance, party.balanceType, party.creditLimit, party.creditLimitType,
+      party.partyGroup, party.gstType, party.asOfDate, party.billingStreet, party.billingCity, party.billingState,
+      party.billingPincode, party.shippingStreet, party.shippingCity, party.shippingState, party.shippingPincode, party.isActive]);
+    const rowPlaceholders = values.map(() => `(${Array(25).fill("?").join(",")})`).join(",");
+    await connection.query(
+        `INSERT INTO parties (${columns}) VALUES ${rowPlaceholders}`,
+        values.flat()
+    );
+    const [savedRows] = await connection.query(
+      `SELECT * FROM parties WHERE business_id = ? AND id IN (${ids.map(() => "?").join(",")})`,
+      [businessId, ...ids]
+    );
+    if (savedRows.length !== ids.length) throw new Error("Party import verification failed before commit.");
+    commitAttempted = true;
+    await connection.commit();
+    return res.json({ success: true, data: { requestId, replayed: false, importedCount: savedRows.length, parties: savedRows.map(mapPartyRow) } });
+  } catch (error) {
+    if (connection) await connection.rollback().catch(() => {});
+    if (error.code === "ER_DUP_ENTRY" || error.errno === 1062) {
+      try {
+        const [tenantParties] = await databasePool.query("SELECT party_name FROM parties WHERE business_id = ?", [businessId]);
+        const names = new Set(tenantParties.map((party) => normalizeImportName(party.party_name)));
+        const conflicts = normalizedRows.flatMap(({ index, row, party }) => names.has(normalizeImportName(party.partyName))
+          ? [{ rowNumber: Number(row?.rowNumber) || index + 2, errors: ["A party with this name was created concurrently. No parties in this batch were saved."] }]
+          : []);
+        return res.status(409).json({ success: false, message: "A party with the same name already exists. No parties in this batch were saved.", rows: conflicts });
+      } catch { /* Return the generic duplicate response if the conflict could not be rechecked. */ }
+      return res.status(409).json({ success: false, message: "A party with the same name already exists. No parties in this batch were saved." });
+    }
+    console.error("[Party Import Error]", error);
+    return res.status(500).json({
+      success: false,
+      message: commitAttempted
+        ? "The import outcome could not be confirmed. Retry this same request ID to safely retrieve the committed result or complete the import."
+        : "Could not import parties because of a server or database error. No parties in this batch were saved.",
+    });
+  } finally {
+    connection?.release();
+  }
+  };
+}
 
 export function normalizePartyName(raw = "") {
   return String(raw || "").trim().replace(/\s+/g, " ");
@@ -162,7 +377,7 @@ router.get("/", async (req, res) => {
     });
   } catch (err) {
     console.error("[Parties GET Error]", err);
-    return res.status(500).json({ success: false, message: err.message || "Failed to fetch parties." });
+    return res.status(500).json({ success: false, message: "Could not load parties because of a server or database error. Please retry." });
   }
 });
 
@@ -448,10 +663,11 @@ const savePartyHandler = async (req, res) => {
       });
     }
     console.error("[Parties POST Error]", err);
-    return res.status(500).json({ success: false, message: err.message });
+    return res.status(500).json({ success: false, message: "Could not save this party because of a server or database error. Please retry." });
   }
 };
 
+router.post("/import", createPartyImportHandler());
 router.post("/", savePartyHandler);
 router.put("/:id", savePartyHandler);
 

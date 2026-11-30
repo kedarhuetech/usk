@@ -1,5 +1,5 @@
 // Implements the barcode generator page.
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import {
   FiAlertCircle,
@@ -10,10 +10,11 @@ import {
 } from "react-icons/fi";
 import Button from "../../components/Common/Button";
 import Card from "../../components/Common/Card";
-import { getInventoryItems } from "../../services/itemsStorage";
-import { loadBusinessItems } from "../../services/businessRecords.js";
+import { AUTH_BUSINESS_ID_KEY, AUTH_CHANGED_EVENT } from "../../services/authService.js";
+import { STORAGE_MODE_KEY } from "../../services/dataStorageConfig.js";
+import { fetchBarcodeGeneratorItems, fetchBarcodeScanningSetting } from "../../services/barcodeGeneratorApi.js";
 import { getBarcodeBars } from "../../utils/barcode";
-import { useAppSettings } from "../../hooks/useAppSettings";
+import { MAX_BARCODE_VALUE_LENGTH, validateBarcodeValue } from "../../utils/barcodeValidation.js";
 
 const formats = [
   { id: "CODE128", label: "Code 128", hint: "Letters, numbers, and common symbols" },
@@ -28,7 +29,7 @@ function initialForm() {
 }
 
 function getItemBarcodeValue(item) {
-  return String(item?.barcode || item?.barCode || item?.itemBarcode || item?.itemCode || "").trim();
+  return String(item?.barcode || item?.barCode || item?.itemBarcode || item?.itemCode || "");
 }
 
 function readInitialPurchasePayload(locationState) {
@@ -59,28 +60,14 @@ function buildFormFromItem(item, matched) {
 
 // Validates form.
 function validateForm(form) {
-  const value = form.barcodeValue.trim();
   const quantity = Number(form.quantity);
   if (!form.itemName.trim()) return "Enter a product or item name.";
-  if (!value) return "Enter a barcode value.";
-  if (!Number.isInteger(quantity) || quantity < 1 || quantity > maxLabels) {
+  if (form.itemName.length > 255) return "Product or item name must be 255 characters or fewer.";
+  if (form.sku.length > 100) return "SKU / internal code must be 100 characters or fewer.";
+  if (!/^\d+$/.test(form.quantity) || !Number.isInteger(quantity) || quantity < 1 || quantity > maxLabels) {
     return `Number of labels must be between 1 and ${maxLabels}.`;
   }
-  if (form.format === "EAN13" && !/^\d{12,13}$/.test(value)) {
-    return "EAN-13 requires 12 digits, or 13 digits including a valid check digit.";
-  }
-  if (form.format === "UPCA" && !/^\d{11,12}$/.test(value)) {
-    return "UPC-A requires 11 digits, or 12 digits including a valid check digit.";
-  }
-  if (form.format === "CODE128" && !/^[\x20-\x7E]+$/.test(value)) {
-    return "Code 128 supports printable letters, numbers, spaces, and symbols only.";
-  }
-  const barcode = getBarcodeBars(value, form.format);
-  if (!barcode) return "This barcode value is not valid for the selected format.";
-  if (form.format !== "CODE128" && value.length === barcode.text.length && value !== barcode.text) {
-    return `${form.format === "EAN13" ? "EAN-13" : "UPC-A"} check digit is invalid. Check the final digit.`;
-  }
-  return "";
+  return validateBarcodeValue(form.barcodeValue, form.format);
 }
 
 // Renders the barcode svg interface.
@@ -117,47 +104,16 @@ function BarcodeLabel({ form, barcode }) {
 
 // Renders the barcode generator interface.
 function BarcodeGenerator() {
-  const { enableBarcodeScanning } = useAppSettings();
+  const [barcodeScanningEnabled, setBarcodeScanningEnabled] = useState(true);
+  const [barcodeSettingVerified, setBarcodeSettingVerified] = useState(false);
+  const [barcodeSettingError, setBarcodeSettingError] = useState("");
   const location = useLocation();
 
-  const [inventory, setInventory] = useState(() => {
-    const items = getInventoryItems().filter(
-      (item) => item.type !== "service"
-    );
-
-    const seen = new Set();
-
-    return items.filter((item) => {
-      const name = (item.itemName || "").trim().toLowerCase();
-      const code = (item.itemCode || "").trim().toLowerCase();
-      const key = !code && name === "new item"
-        ? `id:${item.id}`
-        : `${name}|${code}`;
-
-      if (seen.has(key)) return false;
-
-      seen.add(key);
-      return true;
-    });
-  });
-
-  useEffect(() => {
-    loadBusinessItems().then((dbItems) => {
-      if (Array.isArray(dbItems)) {
-        const seen = new Set();
-        const filtered = dbItems.filter((item) => item.type !== "service").filter((item) => {
-          const name = (item.itemName || "").trim().toLowerCase();
-          const code = (item.itemCode || "").trim().toLowerCase();
-          const key = !code && name === "new item" ? `id:${item.id}` : `${name}|${code}`;
-          if (seen.has(key)) return false;
-          seen.add(key);
-          return true;
-        });
-        setInventory(filtered);
-      }
-    }).catch(() => {});
-  }, []);
-
+  const [inventory, setInventory] = useState([]);
+  const [inventoryLoading, setInventoryLoading] = useState(true);
+  const [inventoryError, setInventoryError] = useState("");
+  const [selectedInventoryId, setSelectedInventoryId] = useState("");
+  const inventoryRequestId = useRef(0);
   const [purchaseItems] = useState(() => readInitialPurchasePayload(location.state));
   const [form, setForm] = useState(() => {
     if (purchaseItems.length === 0) return initialForm();
@@ -177,6 +133,66 @@ function BarcodeGenerator() {
       : ""
   );
 
+  const loadBarcodeSetting = useCallback(async () => {
+    try {
+      const enabled = await fetchBarcodeScanningSetting();
+      setBarcodeScanningEnabled(enabled);
+      setBarcodeSettingVerified(true);
+      setBarcodeSettingError("");
+    } catch (loadError) {
+      setBarcodeSettingVerified(false);
+      setBarcodeSettingError(`Could not verify barcode scanning settings from MySQL: ${loadError.message || "Please retry."}`);
+    }
+  }, []);
+
+  const loadInventory = useCallback(async () => {
+    const requestId = ++inventoryRequestId.current;
+    setInventory([]);
+    setInventoryError("");
+    setInventoryLoading(true);
+    try {
+      const databaseItems = await fetchBarcodeGeneratorItems();
+      if (requestId !== inventoryRequestId.current) return;
+      setInventory(databaseItems.filter((item) => String(item.type || item.itemType || item.item_type || "product").toLowerCase() !== "service"));
+    } catch (loadError) {
+      if (requestId !== inventoryRequestId.current) return;
+      setInventory([]);
+      setSelectedInventoryId("");
+      setInventoryError(`Could not load inventory items from the database: ${loadError.message || "Please retry."}`);
+    } finally {
+      if (requestId === inventoryRequestId.current) setInventoryLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const clearSelectedItem = () => {
+      setSelectedInventoryId("");
+      setForm((current) => ({ ...current, itemName: "", sku: "", barcodeValue: "" }));
+      setGenerated(null);
+      setError("");
+      setNotice("");
+      loadInventory();
+      loadBarcodeSetting();
+    };
+    const handleStorage = (event) => {
+      if (!event.key || event.key === STORAGE_MODE_KEY || event.key === AUTH_BUSINESS_ID_KEY) clearSelectedItem();
+    };
+
+    queueMicrotask(() => {
+      loadInventory();
+      loadBarcodeSetting();
+    });
+    window.addEventListener(AUTH_CHANGED_EVENT, clearSelectedItem);
+    window.addEventListener("ledgerly:storage-mode-changed", clearSelectedItem);
+    window.addEventListener("storage", handleStorage);
+    return () => {
+      inventoryRequestId.current += 1;
+      window.removeEventListener(AUTH_CHANGED_EVENT, clearSelectedItem);
+      window.removeEventListener("ledgerly:storage-mode-changed", clearSelectedItem);
+      window.removeEventListener("storage", handleStorage);
+    };
+  }, [loadBarcodeSetting, loadInventory]);
+
   useEffect(() => {
     if (purchaseItems.length > 0) {
       try {
@@ -191,6 +207,7 @@ function BarcodeGenerator() {
 
   // Updates form.
   const updateForm = (field, value) => {
+    if (["itemName", "sku", "barcodeValue"].includes(field)) setSelectedInventoryId("");
     setForm((current) => ({ ...current, [field]: value }));
     setGenerated(null);
     setError("");
@@ -200,13 +217,18 @@ function BarcodeGenerator() {
   // Handles inventory item.
   const chooseInventoryItem = (event) => {
     const item = inventory.find((candidate) => candidate.id === event.target.value);
-    if (!item) return;
     setGenerated(null);
     setError("");
     setNotice("");
+    if (!item) {
+      setSelectedInventoryId("");
+      setForm((current) => ({ ...current, itemName: "", sku: "", barcodeValue: "" }));
+      return;
+    }
+    setSelectedInventoryId(item.id);
     setForm((current) => ({
       ...current,
-      itemName: item.itemName,
+      itemName: item.itemName || item.name || "",
       sku: item.itemCode || "",
       barcodeValue: getItemBarcodeValue(item),
     }));
@@ -221,6 +243,7 @@ function BarcodeGenerator() {
         (item.itemCode && candidate.itemCode === item.itemCode) ||
         (item.itemName && candidate.itemName?.toLowerCase() === item.itemName.toLowerCase())
     );
+    setSelectedInventoryId(matched?.id || "");
     setGenerated(null);
     setError("");
     setNotice("");
@@ -238,7 +261,7 @@ function BarcodeGenerator() {
       setGenerated(null);
       return;
     }
-    setGenerated({ ...form, barcode: getBarcodeBars(form.barcodeValue.trim(), form.format) });
+    setGenerated({ ...form, barcode: getBarcodeBars(form.barcodeValue, form.format) });
     setNotice("Barcode generated in this browser. It was not saved to inventory.");
   };
 
@@ -255,7 +278,12 @@ function BarcodeGenerator() {
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `${generated.itemName.trim().replace(/[^a-z0-9]+/gi, "-") || "barcode"}-${generated.barcode.text}.svg`;
+      const filename = `${generated.itemName}-${generated.barcode.text}`
+        .replace(/[^a-z0-9._-]+/gi, "-")
+        .replace(/-+/g, "-")
+        .replace(/^[.-]+|[.-]+$/g, "")
+        .slice(0, 180) || "barcode";
+      link.download = `${filename}.svg`;
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (downloadError) {
@@ -288,10 +316,13 @@ function BarcodeGenerator() {
   };
 
   const barcode = generated?.barcode;
-  const formPreview = useMemo(() => ({
-    ...form,
-    barcode: barcode || getBarcodeBars(form.barcodeValue.trim(), form.format),
-  }), [barcode, form]);
+  const formPreview = useMemo(() => {
+    const validationError = validateForm(form);
+    return {
+      ...form,
+      barcode: barcode || (validationError ? null : getBarcodeBars(form.barcodeValue, form.format)),
+    };
+  }, [barcode, form]);
 
   return (
     <div className="min-h-full bg-slate-100 p-4 sm:p-5">
@@ -303,9 +334,10 @@ function BarcodeGenerator() {
 
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_380px]">
           <Card className="p-5">
-            {!enableBarcodeScanning && (
-              <div className="mb-4 flex items-start gap-3 rounded-lg bg-amber-50 p-4 text-sm text-amber-800 border border-amber-200">
-                <FiAlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+            {barcodeSettingError && <p role="status" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">{barcodeSettingError} Barcode generation and printing remain available.</p>}
+            {barcodeSettingVerified && !barcodeScanningEnabled && (
+              <div className="mb-4 flex items-start gap-3 rounded-lg border border-sky-200 border-l-4 border-l-sky-500 bg-sky-50/70 p-4 text-sm text-sky-900">
+                <FiAlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-sky-600" />
                 <p>Barcode Scanning Support is currently disabled in Settings &rarr; Item Settings. You can still generate and print labels here, but barcode lookup and scanning in Item forms and Invoices is turned off.</p>
               </div>
             )}
@@ -329,31 +361,43 @@ function BarcodeGenerator() {
               </div>
             )}
 
-            {inventory.length > 0 && (
-              <div className="mt-5">
-                <label className="mb-2 block text-sm font-semibold text-slate-700" htmlFor="inventory-item">Use an existing item</label>
-                <select id="inventory-item" defaultValue="" onChange={chooseInventoryItem} className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100">
+            <div className="mt-5">
+              <label className="mb-2 block text-sm font-semibold text-slate-700" htmlFor="inventory-item">Use an existing item</label>
+              {inventoryLoading ? (
+                <p role="status" className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">Loading inventory items from MySQL…</p>
+              ) : inventoryError ? (
+                <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">
+                  <p role="alert">{inventoryError}</p>
+                  <Button onClick={loadInventory} className="mt-2 border border-rose-300 text-rose-800 hover:bg-white"><FiRefreshCw /> Retry database load</Button>
+                </div>
+              ) : inventory.length === 0 ? (
+                <p className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">No product inventory items were returned by MySQL. You can still enter a label manually.</p>
+              ) : (
+                <select id="inventory-item" value={selectedInventoryId} onChange={chooseInventoryItem} className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100">
                   <option value="">Select an inventory item</option>
                   {inventory.map((item) => {
                     const codeOrBarcode = getItemBarcodeValue(item);
-                    return <option key={item.id} value={item.id}>{item.itemName}{codeOrBarcode ? ` (${codeOrBarcode})` : ""}</option>;
+                    const name = item.itemName || item.name || "Unnamed item";
+                    const itemCode = item.itemCode || "";
+                    const details = [itemCode && `SKU ${itemCode}`, codeOrBarcode && `Barcode ${codeOrBarcode}`].filter(Boolean).join(" · ");
+                    return <option key={item.id} value={item.id}>{name}{details ? ` (${details})` : ""}</option>;
                   })}
                 </select>
-              </div>
-            )}
+              )}
+            </div>
 
             <div className="mt-5 grid gap-4 sm:grid-cols-2">
               <label className="text-sm font-semibold text-slate-700">
                 Product or item name
-                <input value={form.itemName} onChange={(event) => updateForm("itemName", event.target.value)} placeholder="e.g. Cotton shirt" className="mt-2 h-10 w-full rounded-lg border border-slate-300 px-3 font-normal outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
+                <input value={form.itemName} maxLength={255} onChange={(event) => updateForm("itemName", event.target.value)} placeholder="e.g. Cotton shirt" className="mt-2 h-10 w-full rounded-lg border border-slate-300 px-3 font-normal outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
               </label>
               <label className="text-sm font-semibold text-slate-700">
                 SKU / internal code
-                <input value={form.sku} onChange={(event) => updateForm("sku", event.target.value)} placeholder="Optional" className="mt-2 h-10 w-full rounded-lg border border-slate-300 px-3 font-normal outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
+                <input value={form.sku} maxLength={100} onChange={(event) => updateForm("sku", event.target.value)} placeholder="Optional" className="mt-2 h-10 w-full rounded-lg border border-slate-300 px-3 font-normal outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
               </label>
               <label className="text-sm font-semibold text-slate-700 sm:col-span-2">
                 Barcode value
-                <input value={form.barcodeValue} onChange={(event) => updateForm("barcodeValue", event.target.value)} placeholder={form.format === "CODE128" ? "e.g. PROD-1001" : "Enter numeric value"} className="mt-2 h-10 w-full rounded-lg border border-slate-300 px-3 font-normal outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
+                <input value={form.barcodeValue} maxLength={MAX_BARCODE_VALUE_LENGTH} onChange={(event) => updateForm("barcodeValue", event.target.value)} placeholder={form.format === "CODE128" ? "e.g. PROD-1001" : "Enter numeric value"} className="mt-2 h-10 w-full rounded-lg border border-slate-300 px-3 font-normal outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
               </label>
               <label className="text-sm font-semibold text-slate-700">
                 Barcode format
@@ -364,7 +408,7 @@ function BarcodeGenerator() {
               </label>
               <label className="text-sm font-semibold text-slate-700">
                 Number of labels
-                <input type="number" min="1" max={maxLabels} value={form.quantity} onChange={(event) => updateForm("quantity", event.target.value)} className="mt-2 h-10 w-full rounded-lg border border-slate-300 px-3 font-normal outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
+                <input type="number" min="1" max={maxLabels} step="1" value={form.quantity} onChange={(event) => updateForm("quantity", event.target.value)} className="mt-2 h-10 w-full rounded-lg border border-slate-300 px-3 font-normal outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
                 <span className="mt-1 block text-xs font-normal text-slate-500">Maximum {maxLabels} labels per print.</span>
               </label>
             </div>

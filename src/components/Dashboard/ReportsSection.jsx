@@ -27,7 +27,7 @@ function ReportsSection({ reports }) {
           <button
             key={report}
             type="button"
-            onClick={() => navigate("/reports")}
+            onClick={() => navigate(report === "Cash flow" ? "/reports/cash-flow" : "/reports")}
             className="flex items-center justify-between rounded-lg border border-slate-200 p-5 text-left text-sm font-semibold text-slate-800 hover:border-blue-200 hover:bg-blue-50"
           >
             {report}

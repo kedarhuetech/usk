@@ -21,17 +21,17 @@ import {
   FiTag,
   FiX,
 } from "react-icons/fi";
-import Button from "../../../components/Common/Button";
-import Card from "../../../components/Common/Card";
-import { getAppSettings } from "../../../services/appSettingsStorage";
-import AddItem from "../../Items/AddItem";
+import Button from "../../src/components/Common/Button";
+import Card from "../../src/components/Common/Card";
+import { getAppSettings } from "../../src/services/appSettingsStorage";
+import AddItem from "../../src/pages/Items/AddItem";
 import {
   calculateInventoryItemPricing,
   getInventoryItemAvailability,
-} from "../../../services/itemsStorage";
-import { getOnlineStoreState, saveOnlineStoreState } from "../../../services/onlineStoreStorage";
-import { loadGrowthItems, saveGrowthItem, loadGrowthOrders, updateGrowthOrder } from "../../../services/businessGrowthData.js";
-import { toast } from "../../../components/Common/Toast.jsx";
+} from "../../src/services/itemsStorage";
+import { getOnlineStoreState, saveOnlineStoreState } from "../../src/services/onlineStoreStorage";
+import { loadGrowthItems, saveGrowthItem, loadGrowthOrders, updateGrowthOrder } from "../../src/services/businessGrowthData.js";
+import { toast } from "../../src/components/Common/Toast.jsx";
 
 // Formats currency.
 function formatCurrency(value, fallback = "Price not set") {

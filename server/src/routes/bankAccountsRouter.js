@@ -209,6 +209,17 @@ router.post("/transactions", async (req, res) => {
       [id, businessId, accountId, type, amount, date, reference, description, relatedParty]
     );
 
+    if (body.isCashTransfer) {
+      const cashEntryType = type === "money-in" ? "out" : "in";
+      await connection.query(
+        `INSERT INTO cash_in_hand (
+          id, business_id, entry_date, entry_type, amount,
+          party_name, reference_type, reference_no, description, provenance, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 'adjustment', ?, ?, 'manual_adjustment', CURRENT_TIMESTAMP(3))`,
+        [`contra-${id}`, businessId, date, cashEntryType, amount, "Cash ↔ Bank Transfer", id, description]
+      );
+    }
+
     // 4. Atomically recalculate account current_balance from opening_balance and all valid transactions
     await connection.query(
       `UPDATE bank_accounts

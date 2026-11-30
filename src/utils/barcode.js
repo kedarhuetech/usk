@@ -111,12 +111,14 @@ export const code128Patterns = [
 
 // Encodes code128 b.
 export function encodeCode128B(value) {
-  const text = String(value || "").trim();
+  const text = String(value ?? "");
   if (!text) return null;
 
-  const dataCodes = Array.from(text).map((char) => {
+  const chars = Array.from(text);
+  if (chars.some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) > 126)) return null;
+  const dataCodes = chars.map((char) => {
     const code = char.charCodeAt(0);
-    return code >= 32 && code <= 126 ? code - 32 : 31;
+    return code - 32;
   });
   // Handles result.
   const checksum = (104 + dataCodes.reduce((sum, code, index) => sum + code * (index + 1), 0)) % 103;
@@ -162,7 +164,7 @@ const eanParity = [
 
 // This helper handles value logic.
 function numericValue(value, length) {
-  const text = String(value || "").trim();
+  const text = String(value ?? "");
   return /^\d+$/.test(text) && text.length === length ? text : null;
 }
 
@@ -188,9 +190,11 @@ function modulesToBars(modules) {
 
 // Gets ean13 bars.
 export function getEan13Bars(value) {
-  const base = numericValue(value, 12) || numericValue(value, 13)?.slice(0, 12);
+  const supplied = numericValue(value, 13);
+  const base = numericValue(value, 12) || supplied?.slice(0, 12);
   if (!base) return null;
   const text = `${base}${checkDigit(base, 3, 1)}`;
+  if (supplied && supplied !== text) return null;
   const parity = eanParity[Number(text[0])];
   const modules = [
     "101",
@@ -206,9 +210,11 @@ export function getEan13Bars(value) {
 
 // Gets upc a bars.
 export function getUpcABars(value) {
-  const base = numericValue(value, 11) || numericValue(value, 12)?.slice(0, 11);
+  const supplied = numericValue(value, 12);
+  const base = numericValue(value, 11) || supplied?.slice(0, 11);
   if (!base) return null;
   const text = `${base}${checkDigit(base, 1, 3)}`;
+  if (supplied && supplied !== text) return null;
   const modules = [
     "101",
     ...Array.from(text.slice(0, 6), (digit) => eanLeftOdd[Number(digit)]),
@@ -223,5 +229,7 @@ export function getUpcABars(value) {
 export function getBarcodeBars(value, format = "CODE128") {
   if (format === "EAN13") return getEan13Bars(value);
   if (format === "UPCA") return getUpcABars(value);
-  return getCode128Bars(value) ? { ...getCode128Bars(value), format: "CODE128" } : null;
+  if (format !== "CODE128") return null;
+  const code128 = getCode128Bars(value);
+  return code128 ? { ...code128, format: "CODE128" } : null;
 }

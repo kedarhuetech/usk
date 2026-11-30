@@ -31,7 +31,7 @@ export default function BalanceSheetReport() {
   const [deleteAccountConfirm, setDeleteAccountConfirm] = useState(null);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
-  const load = useCallback(async () => { try { setSnapshot(await balanceSheetRepository.load()); } catch (e) { setError(e.message); } }, []);
+  const load = useCallback(async () => { setError(""); try { setSnapshot(await balanceSheetRepository.load()); } catch (e) { setSnapshot({ transactions: {}, accounts: [] }); setError(e.message); } }, []);
   useEffect(() => { load(); }, [load, refresh]);
   useEffect(() => { const update = () => setRefresh((value) => value + 1); window.addEventListener("storage", update); window.addEventListener("ledgerly:business-data-changed", update); return () => { window.removeEventListener("storage", update); window.removeEventListener("ledgerly:business-data-changed", update); }; }, []);
   const firms = useMemo(() => [...new Set(Object.values(snapshot.transactions || {}).flatMap((rows) => Array.isArray(rows) ? rows : []).map((row) => row.firm || row.store || row.firmName || row.storeName || row.form?.firm || row.form?.store || "").filter(Boolean))].sort(), [snapshot]);
@@ -100,6 +100,7 @@ export default function BalanceSheetReport() {
   };
 
   const toggle = (key) => setExpanded((old) => ({ ...old, [key]: !old[key] }));
+  if (error) return <main className="p-6"><div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-5 text-rose-900">Balance Sheet data could not be verified. No totals are shown. {error}<button type="button" onClick={() => void load()} className="ml-3 font-semibold underline">Retry</button></div></main>;
   return <div className="flex h-full w-full flex-col overflow-hidden bg-slate-50 text-[#263b57]">
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3"><div><h1 className="text-lg font-bold">Balance Sheet</h1><p className="text-xs text-slate-500">Balances as at the selected date</p></div><div className="flex flex-wrap items-center gap-2"><label className="text-sm text-slate-600">As of <input aria-label="As of date" type="date" value={asOfDate} onChange={(e) => setAsOfDate(e.target.value)} className="rounded-md border border-slate-300 px-2 py-1.5" /></label><select aria-label="Balance Sheet date shortcut" defaultValue="" onChange={(e) => { if (e.target.value) quickDate(e.target.value); e.target.value = ""; }} className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm"><option value="">Quick date</option><option>This Month</option><option>Last Month</option><option>This Year</option><option>All Time</option></select><button type="button" onClick={exportExcel} className="rounded-md border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50">Export Excel</button><button type="button" onClick={handlePrint} className="flex items-center gap-2 rounded-md border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50"><FiPrinter />Print</button></div></header>
     <main className="flex-1 space-y-4 overflow-auto p-4 md:p-6">

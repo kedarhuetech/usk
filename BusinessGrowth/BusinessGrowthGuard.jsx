@@ -2,8 +2,8 @@
 import { useEffect, useState } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 import { FiLock, FiArrowRight } from "react-icons/fi";
-import { googleProfileService } from "../../services/googleProfileService";
-import { API_BASE_URL } from "../../services/apiClient";
+import { googleProfileService } from "../src/services/googleProfileService";
+import { API_BASE_URL } from "../src/services/apiClient";
 
 // Renders the business growth guard interface.
 export default function BusinessGrowthGuard() {

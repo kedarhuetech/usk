@@ -18,9 +18,11 @@ import {
   isCashProducingTransactionType,
   isCancelledStatus,
   CASH_PROVENANCE,
+  resolveCashAmount,
 } from "../utils/cashTransactionTypes.js";
 import { getIstDateString } from "../utils/dateUtils.js";
 import { getFileMetadataById, deleteFileMetadata } from "../db/businessFilesRepository.js";
+import { getPartyBalanceImpact } from "../utils/partyAccounting.js";
 
 const router = Router();
 
@@ -254,29 +256,6 @@ function formatSqlDate(val) {
  * Positive = party current_balance increases
  * Negative = party current_balance decreases
  */
-function getPartyBalanceImpact(type, balAmt, pdAmt) {
-  const normType = String(type || "").toLowerCase();
-  if (normType === "sale" || normType === "pos") {
-    return Number(balAmt) || 0;
-  }
-  if (normType === "payment_in") {
-    return -(Number(pdAmt) || 0);
-  }
-  if (normType === "purchase") {
-    return -(Number(balAmt) || 0);
-  }
-  if (normType === "payment_out") {
-    return Number(pdAmt) || 0;
-  }
-  if (normType === "sale_return" || normType === "credit note" || normType === "credit_note") {
-    return -(Number(balAmt) || 0);
-  }
-  if (normType === "purchase_return" || normType === "debit note" || normType === "debit_note") {
-    return Number(balAmt) || 0;
-  }
-  return 0;
-}
-
 /**
  * GET /api/transactions
  * Retrieves paginated list of transactions with normalized line items.
@@ -367,7 +346,7 @@ router.get("/", async (req, res) => {
        FROM transactions t
        LEFT JOIN parties p ON t.party_id = p.id AND p.business_id = t.business_id
        WHERE ${whereClause}
-       ORDER BY t.transaction_date DESC, t.created_at DESC`;
+       ORDER BY t.transaction_date DESC, t.created_at DESC, t.id DESC`;
     let queryParams = [...params];
 
     if (!isAll) {
@@ -1383,7 +1362,7 @@ const saveTransactionHandler = async (req, res) => {
     }
 
     // 4. Atomically update party ledger balance with strict differential accounting
-    const newImpact = isCancelled ? 0 : getPartyBalanceImpact(transactionType, balanceAmount, paidAmount);
+    const newImpact = isCancelled ? 0 : getPartyBalanceImpact(transactionType, balanceAmount, paidAmount, totalAmount);
 
     if (existingTxn) {
       const oldImpact = isCancelledStatus(existingTxn.payment_status)
@@ -1391,7 +1370,8 @@ const saveTransactionHandler = async (req, res) => {
         : getPartyBalanceImpact(
             existingTxn.transaction_type,
             parseFloat(existingTxn.balance_amount) || 0,
-            parseFloat(existingTxn.paid_amount) || 0
+            parseFloat(existingTxn.paid_amount) || 0,
+            parseFloat(existingTxn.total_amount) || 0
           );
       const oldPartyId = existingTxn.party_id;
 
@@ -1430,9 +1410,8 @@ const saveTransactionHandler = async (req, res) => {
     }
 
     // Sync cash movement into cash_in_hand table (only actual paid cash on non-cancelled transactions)
-    const normPayMode = String(paymentMode || "").toLowerCase();
-    const cashAmt = parseFloat(paidAmount) || 0;
-    if (!isCancelled && normPayMode === "cash" && isCashProducingTransactionType(transactionType) && cashAmt > 0) {
+    const cashAmt = resolveCashAmount({ transactionType, paymentMode, paidAmount, paymentLines: rawItems });
+    if (!isCancelled && isCashProducingTransactionType(transactionType) && cashAmt > 0) {
       const entryType = resolveCashEntryDirection(transactionType);
       await conn.query(
         `INSERT INTO cash_in_hand (
@@ -1542,7 +1521,8 @@ router.delete("/:id", async (req, res) => {
         : getPartyBalanceImpact(
             existing.transaction_type,
             parseFloat(existing.balance_amount) || 0,
-            parseFloat(existing.paid_amount) || 0
+            parseFloat(existing.paid_amount) || 0,
+            parseFloat(existing.total_amount) || 0
           );
 
       // Revert party balance adjustment

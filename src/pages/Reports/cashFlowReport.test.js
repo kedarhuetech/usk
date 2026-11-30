@@ -185,7 +185,7 @@ test("Scenario 9: Paid Expense counts as Cash Out, Unpaid Expense produces ₹0 
   assert.equal(unpaidEntry.isUnpaid, true);
 });
 
-test("Scenario 10: Duplicate payment prevention prevents double-counting linked payments", () => {
+test("Scenario 10: Linked payments add to invoice receipts without duplicate suppression", () => {
   // Case A: A credit sale invoice with received = 0, followed by a linked Payment-In
   const creditSale = {
     id: "inv-linked-1",
@@ -209,7 +209,7 @@ test("Scenario 10: Duplicate payment prevention prevents double-counting linked 
   const resA = filterAndCalculateCashFlow(entriesA);
   assert.equal(resA.totalCashIn, 1000, "Credit sale + linked payment-in counted exactly once");
 
-  // Case B: Sale invoice that ALREADY recorded received = 500 at creation, AND has a linked Payment-In of 500
+  // Case B: the invoice's original receipt and later linked receipt are separate cash events.
   const paidSale = {
     id: "inv-already-paid",
     saleType: "cash",
@@ -230,7 +230,25 @@ test("Scenario 10: Duplicate payment prevention prevents double-counting linked 
     paymentIns: [duplicatePayIn],
   });
   const resB = filterAndCalculateCashFlow(entriesB);
-  assert.equal(resB.totalCashIn, 500, "Must not double count when invoice already recorded the receipt");
+  assert.equal(resB.totalCashIn, 1000, "Both distinct receipts must be counted");
+
+  // Case C: partial receipt at creation plus later settlement of the remaining balance.
+  const partialSale = {
+    id: "inv-partial",
+    saleType: "credit",
+    form: { invoiceNumber: "INV-PARTIAL", invoiceDate: "2026-11-01", customer: "Party Q" },
+    totals: { finalTotal: 500, received: 200 },
+  };
+  const laterPayment = {
+    id: "payin-partial",
+    number: "RCPT-PARTIAL",
+    date: "2026-11-04",
+    customer: "Party Q",
+    amount: 300,
+    linkedInvoiceId: "inv-partial",
+  };
+  const partialEntries = buildCashFlowEntries({ sales: [partialSale], paymentIns: [laterPayment] });
+  assert.equal(filterAndCalculateCashFlow(partialEntries).totalCashIn, 500);
 });
 
 test("Scenario 11: Opening balance prior to range and running balance chronology", () => {

@@ -108,11 +108,11 @@ export default function HorizontalNavbar() {
         item.path
           ? [{ id: item.id, label: item.label, path: item.path }]
           : (item.children || []).map((child) => ({
-              id: child.id,
-              label: child.label,
-              path: child.path,
-              parentLabel: item.label,
-            }))
+            id: child.id,
+            label: child.label,
+            path: child.path,
+            parentLabel: item.label,
+          }))
       ),
     [filteredNavigation]
   );
@@ -150,7 +150,7 @@ export default function HorizontalNavbar() {
           });
         }
       });
-    } catch {}
+    } catch { }
 
     return [...navMatches, ...itemMatches.slice(0, 10)];
   }, [searchableItems, query, settings.enableBarcodeScanning, settings.enableItemCategory]);
@@ -196,9 +196,9 @@ export default function HorizontalNavbar() {
                     key={item.id}
                     to={item.path}
                     onClick={() => setActiveDropdown(null)}
-                    className={`flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-all whitespace-nowrap shrink-0 ${
-                      isActive ? "bg-white/10 text-white shadow-xs font-semibold ring-1 ring-[#FF5A1F]/60" : "text-white/80 hover:bg-white/10 hover:text-orange-300"
-                    }`}
+                    title={item.label}
+                    className={`flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-all whitespace-nowrap shrink-0 ${isActive ? "bg-white/10 text-white shadow-xs font-semibold ring-1 ring-[#FF5A1F]/60" : "text-white/80 hover:bg-white/10 hover:text-orange-300"
+                      }`}
                   >
                     <Icon className="h-3.5 w-3.5 shrink-0" />
                     <span>{item.label}</span>
@@ -217,18 +217,16 @@ export default function HorizontalNavbar() {
                       e.stopPropagation();
                       setActiveDropdown((prev) => (prev === item.id ? null : item.id));
                     }}
-                    className={`flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-all cursor-pointer whitespace-nowrap ${
-                      isActive || isOpen
+                    className={`flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-all cursor-pointer whitespace-nowrap ${isActive || isOpen
                         ? "bg-white/20 text-white shadow-xs font-semibold"
                         : "text-white/80 hover:bg-white/10 hover:text-white"
-                    }`}
+                      }`}
                   >
                     <Icon className="h-3.5 w-3.5 shrink-0" />
                     <span>{item.label}</span>
                     <FiChevronDown
-                      className={`h-3 w-3 shrink-0 transition-transform duration-200 ${
-                        isOpen ? "rotate-180" : ""
-                      }`}
+                      className={`h-3 w-3 shrink-0 transition-transform duration-200 ${isOpen ? "rotate-180" : ""
+                        }`}
                     />
                   </button>
 
@@ -245,11 +243,10 @@ export default function HorizontalNavbar() {
                             key={child.id}
                             to={child.path}
                             onClick={() => setActiveDropdown(null)}
-                            className={`flex items-center gap-2 rounded-md px-3 py-2 text-xs transition-colors whitespace-nowrap ${
-                              isChildLinkActive
+                            className={`flex items-center gap-2 rounded-md px-3 py-2 text-xs transition-colors whitespace-nowrap ${isChildLinkActive
                                 ? "bg-[#FF5A1F] font-semibold text-white shadow-xs"
                                 : "text-white/85 hover:bg-white/15 hover:text-white"
-                            }`}
+                              }`}
                           >
                             <span className="h-1.5 w-1.5 rounded-full bg-white/40" />
                             <span className="truncate">{child.label}</span>
@@ -273,10 +270,10 @@ export default function HorizontalNavbar() {
                 setSearchOpen(true);
               }}
               className="flex h-7 items-center gap-1.5 rounded-md border border-white/15 bg-white/5 px-2.5 text-[11px] font-medium text-white/80 transition hover:border-[#FF5A1F]/50 hover:bg-[#FF5A1F]/15 hover:text-orange-300 cursor-pointer"
-              title="Open Anything (Ctrl+F)"
+              title="Explore Features (Ctrl+F)"
             >
               <FiSearch className="h-3 w-3" />
-              <span className="hidden sm:inline">Open Anything</span>
+              <span className="hidden sm:inline">Explore Features</span>
               <kbd className="hidden rounded bg-black/25 px-1 py-0.5 text-[10px] text-white/70 md:inline">
                 Ctrl+F
               </kbd>

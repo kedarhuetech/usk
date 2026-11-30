@@ -30,7 +30,6 @@ export default function MobileNavDrawer({
     "purchase-expense": false,
     "cash-bank": false,
     utilities: false,
-    "business-growth": false,
     settings: false,
   });
 

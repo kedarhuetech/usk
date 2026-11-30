@@ -1,26 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { getPartyBalanceImpact } from "../utils/partyAccounting.js";
 
 /**
  * Isolated unit tests for the exact transaction accounting and payment mapping logic in transactionsRouter.js
  */
-
-function getPartyBalanceImpact(type, balAmt, pdAmt) {
-  const normType = String(type || "").toLowerCase();
-  if (normType === "sale" || normType === "pos") {
-    return Number(balAmt) || 0;
-  }
-  if (normType === "payment_in") {
-    return -(Number(pdAmt) || 0);
-  }
-  if (normType === "purchase") {
-    return -(Number(balAmt) || 0);
-  }
-  if (normType === "payment_out") {
-    return Number(pdAmt) || 0;
-  }
-  return 0;
-}
 
 test("Backend Accounting: getPartyBalanceImpact computes accurate signed effects", () => {
   // Payment-In reduces customer balance
@@ -37,6 +21,8 @@ test("Backend Accounting: getPartyBalanceImpact computes accurate signed effects
 
   // Purchases increase payable by unpaid balance
   assert.equal(getPartyBalanceImpact("purchase", 400, 100), -400);
+  assert.equal(getPartyBalanceImpact("credit_note", 0, 20, 20), -20);
+  assert.equal(getPartyBalanceImpact("debit_note", 0, 20, 20), 20);
 
   // Non-accounting documents have zero balance impact
   assert.equal(getPartyBalanceImpact("sale_order", 1000, 0), 0);

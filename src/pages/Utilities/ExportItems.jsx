@@ -6,7 +6,8 @@ import * as XLSX from "xlsx";
 import Button from "../../components/Common/Button";
 import Card from "../../components/Common/Card";
 import { getInventoryItems } from "../../services/itemsStorage";
-import { loadBusinessItems } from "../../services/businessRecords.js";
+import { itemsDb } from "../../services/databaseRepository.js";
+import { isDatabaseMode } from "../../services/dataStorageConfig.js";
 import { useAppSettings } from "../../hooks/useAppSettings";
 import { exportRows } from "../../services/itemImportExport.js";
 
@@ -73,11 +74,20 @@ function ExportItems() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    setItems(getInventoryItems());
-    setLoading(false);
-    loadBusinessItems().then((dbItems) => {
-      if (Array.isArray(dbItems) && dbItems.length > 0) setItems(dbItems);
-    }).catch(() => {});
+    let active = true;
+    (async () => {
+      try {
+        const currentItems = isDatabaseMode()
+          ? await itemsDb.listAll({ throwOnError: true })
+          : getInventoryItems();
+        if (active) setItems(currentItems);
+      } catch (error) {
+        if (active) setStatus({ type: "error", message: `Items could not be loaded from the database: ${error.message || "request failed"}` });
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => { active = false; };
   }, []);
 
   const categories = useMemo(() => [...new Set(items.map((item) => String(item.category || "").trim()).filter(Boolean))].sort(), [items]);
@@ -90,7 +100,7 @@ function ExportItems() {
       const searchable = searchFields.map((value) => String(value || "").toLowerCase()).join(" ");
       return (!normalizedQuery || searchable.includes(normalizedQuery)) && (!enableItemCategory || !category || item.category === category);
     });
-  }, [items, query, category]);
+  }, [items, query, category, enableBarcodeScanning, enableItemCategory]);
   const selectedItems = useMemo(() => {
     const source = selectedIds.size ? filteredItems.filter((item) => selectedIds.has(item.id)) : filteredItems;
     return source;

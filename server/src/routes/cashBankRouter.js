@@ -29,9 +29,16 @@ export async function syncCashTransactions(businessId, queryable = pool) {
     const [cashTxns] = await queryable.query(
       `SELECT t.id, t.business_id, t.transaction_type, t.document_number, t.transaction_date,
               t.party_id, t.party_name, t.total_amount, t.paid_amount, t.payment_mode,
-              t.payment_status, t.notes, t.created_at
+              t.payment_status, t.notes, t.created_at, COALESCE(lines.cash_amount, 0) AS cash_amount
        FROM transactions t
-       WHERE t.business_id = ? AND LOWER(t.payment_mode) = 'cash'`,
+       LEFT JOIN (
+         SELECT business_id, transaction_id,
+                SUM(CASE WHEN LOWER(TRIM(item_name)) IN ('cash', 'cash in hand') THEN total_amount ELSE 0 END) AS cash_amount
+         FROM transaction_items
+         GROUP BY business_id, transaction_id
+       ) lines ON lines.business_id = t.business_id AND lines.transaction_id = t.id
+       WHERE t.business_id = ?
+         AND (LOWER(TRIM(t.payment_mode)) IN ('cash', 'cash in hand') OR COALESCE(lines.cash_amount, 0) > 0)`,
       [businessId]
     );
 
@@ -42,7 +49,10 @@ export async function syncCashTransactions(businessId, queryable = pool) {
 
       const type = String(txn.transaction_type || "").toLowerCase();
       const entryType = resolveCashEntryDirection(type);
-      const amount = parseFloat(txn.paid_amount) || 0;
+      const amount = (String(txn.transaction_type || "").toLowerCase() === "payment_in"
+        || String(txn.transaction_type || "").toLowerCase() === "payment_out")
+        ? (parseFloat(txn.cash_amount) || 0)
+        : (parseFloat(txn.paid_amount) || 0);
       if (amount <= 0) continue;
 
       validCashIds.push(txn.id);
